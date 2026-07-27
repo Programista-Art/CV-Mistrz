@@ -3,13 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Cv Mistrz</title>
+    <title>Cv Mistrz - Wektorowe PDF</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
     
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.min.js"></script>
 </head>
 <body>
 
@@ -27,7 +26,7 @@
             <div class="editor-section">
                 <h3 class="section-title">Dane osobowe</h3>
                 <div class="photo-upload-wrapper">
-                    <img id="photoPreview" src="https://via.placeholder.com/100?text=Foto" alt="">
+                    <img id="photoPreview" src="https://via.placeholder.com/100?text=Foto" alt="Foto">
                     <div class="photo-actions">
                         <button id="btnUploadPhoto" class="btn btn-secondary btn-sm">Wybierz zdjęcie</button>
                         <input type="file" id="photoUpload" accept="image/*" hidden>
@@ -41,8 +40,8 @@
                         <input type="text" id="fullName" placeholder="Jan Kowalski">
                     </div>
                     <div class="input-group full-width">
-                        <label>Stanowisko</label>
-                        <input type="text" id="jobTitle" placeholder="Frontend Developer">
+                        <label>Stanowisko (Opcjonalne)</label>
+                        <input type="text" id="jobTitle" placeholder="np. Frontend Developer">
                     </div>
                     <div class="input-group">
                         <label>Email</label>
@@ -70,17 +69,25 @@
                         <label>GitHub (URL)</label>
                         <input type="url" id="github">
                     </div>
-                    <div class="input-group">
-                        <label>Strona WWW (URL)</label>
+                    <div class="input-group full-width">
+                        <label>Strona WWW / Portfolio (URL)</label>
                         <input type="url" id="website">
                     </div>
                 </div>
-                <div id="websitesContainer"></div> <button id="btnAddWebsite" class="btn btn-dashed small-mt">+ Dodaj inny link</button>
+                <div id="websitesContainer" style="margin-top: 10px;"></div> 
+                <button id="btnAddWebsite" class="btn btn-dashed small-mt">+ Dodaj inny link</button>
             </div>
 
             <div class="editor-section">
                 <h3 class="section-title">Profil zawodowy</h3>
-                <textarea id="summary" rows="4" placeholder="Krótko o Twoim doświadczeniu i celach..."></textarea>
+                <textarea id="summary" rows="4" placeholder="Krótko o Twoim doświadczeniu i celach. Wpisz tu słowa kluczowe z ogłoszenia np. 'doświadczony specjalista ds. marketingu z 5-letnim doświadczeniem w e-commerce'..."></textarea>
+            </div>
+
+            <div class="editor-section ats-section">
+                <h3 class="section-title">🤖 Słowa kluczowe ATS <span class="ats-badge">ATS</span></h3>
+                <p class="ats-hint">Skopiuj najważniejsze słowa kluczowe z ogłoszenia o pracę. Zostaną one użyte tylko w wersji ATS PDF jako ukryta sekcja zwiększająca dopasowanie.</p>
+                <input type="text" id="atsJobTitle" placeholder="Dokładny tytuł stanowiska z ogłoszenia np. 'Specjalista ds. sprzedaży B2B'">
+                <textarea id="atsKeywords" rows="3" style="margin-top:8px" placeholder="Słowa kluczowe z oferty oddzielone przecinkami np. obsługa klienta, fakturowanie, CRM, Excel, negocjacje, KPI..."></textarea>
             </div>
 
             <div class="editor-section">
@@ -90,20 +97,27 @@
             </div>
 
             <div class="editor-section">
-                <h3 class="section-title">Certyfikaty</h3>
-                <div id="certificatesContainer"></div>
-                <button id="btnAddCertificate" class="btn btn-dashed full-width">+ Dodaj certyfikat</button>
-            </div>
-
-            <div class="editor-section">
                 <h3 class="section-title">Edukacja</h3>
                 <div id="educationContainer"></div>
                 <button id="btnAddEducation" class="btn btn-dashed full-width">+ Dodaj szkołę</button>
             </div>
 
             <div class="editor-section">
-                <h3 class="section-title">Umiejętności</h3>
-                <textarea id="skills" placeholder="React, Node.js, Photoshop (oddziel przecinkami)"></textarea>
+                <h3 class="section-title">Umiejętności Twarde</h3>
+                <p class="ats-hint">Kopiuj nazwy narzędzi i technologii wprost z ogłoszenia — ATS szuka dokładnych dopasowań.</p>
+                <textarea id="skills" placeholder="np. Microsoft Excel, SAP, Photoshop, React, SQL — oddziel przecinkami"></textarea>
+            </div>
+
+            <div class="editor-section">
+                <h3 class="section-title">Kompetencje Miękkie</h3>
+                <p class="ats-hint">Używaj sformułowań z ogłoszenia np. 'zarządzanie zespołem' zamiast 'lider'.</p>
+                <textarea id="softSkills" placeholder="np. Zarządzanie zespołem, Komunikatywność, Praca pod presją czasu — oddziel przecinkami"></textarea>
+            </div>
+
+            <div class="editor-section">
+                <h3 class="section-title">Certyfikaty</h3>
+                <div id="certificatesContainer"></div>
+                <button id="btnAddCertificate" class="btn btn-dashed full-width">+ Dodaj certyfikat</button>
             </div>
 
             <div class="editor-section">
@@ -125,15 +139,18 @@
 
     <main class="preview-stage">
         <div class="preview-toolbar">
-            <span class="preview-label">Podgląd A4</span>
-            <button id="btnDownloadPDF" class="btn btn-primary">⬇ Pobierz PDF</button>
+            <span class="preview-label">A4 • Czysty Wektorowy Tekst • Prawdziwy PDF</span>
+            <div class="toolbar-btns">
+                <button id="btnDownloadATS" class="btn btn-ats">🤖 Pobierz ATS PDF</button>
+                <button id="btnDownloadPDF" class="btn btn-primary">⬇ Pobierz PDF</button>
+            </div>
         </div>
 
         <div class="cv-paper-container">
             <div id="cvContent" class="cv-paper">
                 <header class="cv-header-modern">
                     <div class="header-left">
-                        <h1 id="cvName">Jan Kowalski</h1>
+                        <h1 id="cvName">Twoje Imię</h1>
                         <h2 id="cvTitle">Stanowisko</h2>
                         <p id="cvSummary" class="cv-summary-text"></p>
                     </div>
@@ -154,16 +171,17 @@
                             <h3 class="cv-heading">Edukacja</h3>
                             <div id="cvEducation"></div>
                         </section>
-
-                        <section id="rodoSection" class="cv-rodo hidden">
-                            <p id="cvRodo"></p>
-                        </section>
                     </div>
 
                     <div class="cv-side-col">
                         <section id="skillsSection" class="cv-section hidden">
                             <h3 class="cv-heading">Umiejętności</h3>
                             <div id="cvSkills" class="tags-cloud"></div>
+                        </section>
+
+                        <section id="softSkillsSection" class="cv-section hidden">
+                            <h3 class="cv-heading">Kompetencje miękkie</h3>
+                            <div id="cvSoftSkills" class="tags-cloud"></div>
                         </section>
 
                         <section id="languagesSection" class="cv-section hidden">
@@ -182,14 +200,13 @@
                         </section>
                     </div>
                 </div>
+
+                <footer id="rodoSection" class="cv-rodo hidden">
+                    <p id="cvRodo"></p>
+                </footer>
             </div>
         </div>
     </main>
-</div>
-
-<div id="pdf-loader" class="loader-overlay hidden">
-    <div class="spinner"></div>
-    <p>Generowanie PDF...</p>
 </div>
 
 <script src="script.js" defer></script>
