@@ -1,214 +1,590 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="pl">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Cv Mistrz - Wektorowe PDF</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
-    
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.min.js"></script>
-</head>
-<body>
-
-<div class="app-container">
-    <aside class="editor-sidebar">
-        <div class="sidebar-header">
-            <h2>🖋️ Cv - Mistrz</h2>
-            <div class="action-group">
-                <button id="btnLoadCV" class="btn btn-outline btn-sm">Wczytaj</button>
-                <input type="file" id="loadFile" accept=".json" hidden>
-            </div>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>CV Mistrz — generator CV</title>
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="style.css" />
+    <script src="vendor/pdfmake.min.js" defer></script>
+    <script src="vendor/vfs_fonts.js" defer></script>
+    <script src="vendor/open-sans-fonts.js" defer></script>
+    <script src="vendor/pdf.worker.js" defer></script>
+    <script src="vendor/pdf.js" defer></script>
+    <script src="cv-core.js" defer></script>
+    <script src="cv-workspace.js" defer></script>
+    <script src="library-store.js" defer></script>
+    <script src="script.js" defer></script>
+    <script src="workspace.js" defer></script>
+  </head>
+  <body>
+    <div class="app-container" data-view="editor">
+      <nav class="mobile-view-switch" aria-label="Widok generatora">
+        <button type="button" data-mobile-view="editor" aria-pressed="true">
+          Edytor CV
+        </button>
+        <button type="button" data-mobile-view="preview" aria-pressed="false">
+          Podgląd PDF
+        </button>
+        <button
+          type="button"
+          class="theme-toggle"
+          data-theme-toggle
+          aria-label="Włącz ciemny motyw"
+          title="Włącz ciemny motyw"
+        >
+          <span data-theme-icon aria-hidden="true">☾</span>
+        </button>
+      </nav>
+      <aside class="editor-sidebar" aria-label="Edytor CV">
+        <header class="sidebar-header">
+          <div>
+            <span class="eyebrow">TWOJA HISTORIA ZAWODOWA</span>
+            <h1>CV Mistrz<span class="brand-dot">.</span></h1>
+          </div>
+          <div class="header-actions">
+            <button
+              type="button"
+              id="btnThemeToggle"
+              class="btn btn-outline theme-toggle"
+              data-theme-toggle
+              aria-label="Włącz ciemny motyw"
+              title="Włącz ciemny motyw"
+            >
+              <span data-theme-icon aria-hidden="true">☾</span
+              ><span data-theme-label>Ciemny</span>
+            </button>
+            <button id="btnLoadCV" class="btn btn-outline">Wczytaj</button>
+          </div>
+          <input
+            type="file"
+            id="loadFile"
+            accept=".json,application/json"
+            hidden
+          />
+        </header>
+        <div class="draft-bar">
+          <span id="saveStatus" role="status"
+            >Zapis roboczy na tym urządzeniu</span
+          ><button id="btnClearDraft" class="text-button">
+            Usuń zapis roboczy
+          </button>
         </div>
-
-        <div class="scrollable-form">
-            <div class="editor-section">
-                <h3 class="section-title">Dane osobowe</h3>
-                <div class="photo-upload-wrapper">
-                    <img id="photoPreview" src="https://via.placeholder.com/100?text=Foto" alt="Foto">
-                    <div class="photo-actions">
-                        <button id="btnUploadPhoto" class="btn btn-secondary btn-sm">Wybierz zdjęcie</button>
-                        <input type="file" id="photoUpload" accept="image/*" hidden>
-                        <button id="btnRemovePhoto" class="btn btn-text btn-sm text-danger" style="display:none">Usuń</button>
-                    </div>
+        <div class="document-tools" aria-label="Historia, wersje i język CV">
+          <div class="history-controls">
+            <button type="button" id="btnUndo" class="btn btn-outline" disabled>
+              ↶ Cofnij
+            </button>
+            <button type="button" id="btnRedo" class="btn btn-outline" disabled>
+              ↷ Ponów
+            </button>
+            <button type="button" id="btnHistory" class="text-button">
+              Historia
+            </button>
+            <span
+              id="historyCount"
+              class="history-count"
+              aria-label="Pozycja w historii"
+              >0 / 0</span
+            >
+          </div>
+          <div class="version-bar">
+            <span id="currentVersionName">Moje CV · szkic</span
+            ><button type="button" id="btnLibrary" class="text-button">
+              Biblioteka CV
+            </button>
+          </div>
+          <div class="language-controls">
+            <label for="documentLanguage">Treść CV</label>
+            <select id="documentLanguage">
+              <option value="pl">Polska · PL</option>
+              <option value="en">Angielska · EN</option>
+            </select>
+            <button
+              type="button"
+              id="btnCopyLanguage"
+              class="text-button"
+              title="Zastępuje bieżącą treść treścią drugiego języka. Operację można cofnąć."
+            >
+              Kopiuj z EN
+            </button>
+          </div>
+          <small class="language-note"
+            >PL i EN mają osobne treści. Tekst nie jest tłumaczony
+            automatycznie.</small
+          >
+        </div>
+        <form id="cvForm" class="scrollable-form" novalidate>
+          <section class="editor-section">
+            <h2>Dane osobowe</h2>
+            <div class="photo-upload-wrapper">
+              <div
+                class="photo-placeholder"
+                id="photoPlaceholder"
+                aria-hidden="true"
+              >
+                Foto
+              </div>
+              <img id="photoPreview" alt="Zdjęcie do CV po kadrowaniu" hidden />
+              <div class="photo-actions">
+                <button
+                  type="button"
+                  id="btnUploadPhoto"
+                  class="btn btn-outline"
+                >
+                  Dodaj zdjęcie
+                </button>
+                <div>
+                  <button
+                    type="button"
+                    id="btnCropPhoto"
+                    class="text-button"
+                    hidden
+                  >
+                    Popraw kadr
+                  </button>
+                  <button
+                    type="button"
+                    id="btnRemovePhoto"
+                    class="text-button danger"
+                    hidden
+                  >
+                    Usuń zdjęcie
+                  </button>
                 </div>
-
-                <div class="form-grid">
-                    <div class="input-group full-width">
-                        <label>Imię i Nazwisko</label>
-                        <input type="text" id="fullName" placeholder="Jan Kowalski">
-                    </div>
-                    <div class="input-group full-width">
-                        <label>Stanowisko (Opcjonalne)</label>
-                        <input type="text" id="jobTitle" placeholder="np. Frontend Developer">
-                    </div>
-                    <div class="input-group">
-                        <label>Email</label>
-                        <input type="email" id="email" placeholder="jan@example.com">
-                    </div>
-                    <div class="input-group">
-                        <label>Telefon</label>
-                        <input type="tel" id="phone" placeholder="+48 000 000 000">
-                    </div>
-                    <div class="input-group full-width">
-                        <label>Adres</label>
-                        <input type="text" id="address" placeholder="Warszawa, Polska">
-                    </div>
-                </div>
+                <small>Opcjonalne. JPG, PNG, WebP lub AVIF, do 12 MB.</small>
+                <input
+                  type="file"
+                  id="photoUpload"
+                  accept="image/jpeg,image/png,image/webp,image/avif"
+                  hidden
+                />
+              </div>
             </div>
-
-            <div class="editor-section">
-                <h3 class="section-title">Social Media & Linki</h3>
-                <div class="form-grid">
-                    <div class="input-group">
-                        <label>LinkedIn (URL)</label>
-                        <input type="url" id="linkedin">
-                    </div>
-                    <div class="input-group">
-                        <label>GitHub (URL)</label>
-                        <input type="url" id="github">
-                    </div>
-                    <div class="input-group full-width">
-                        <label>Strona WWW / Portfolio (URL)</label>
-                        <input type="url" id="website">
-                    </div>
-                </div>
-                <div id="websitesContainer" style="margin-top: 10px;"></div> 
-                <button id="btnAddWebsite" class="btn btn-dashed small-mt">+ Dodaj inny link</button>
+            <div class="form-grid">
+              <label class="full-width"
+                >Imię i nazwisko <span class="required">*</span
+                ><input
+                  id="fullName"
+                  autocomplete="name"
+                  maxlength="200"
+                  placeholder="Anna Kowalska"
+                  required
+              /></label>
+              <label class="full-width"
+                >Stanowisko / nagłówek CV<input
+                  id="jobTitle"
+                  maxlength="300"
+                  placeholder="np. Specjalistka ds. sprzedaży"
+              /></label>
+              <label
+                >E-mail<input
+                  type="email"
+                  id="email"
+                  autocomplete="email"
+                  maxlength="254"
+                  placeholder="anna@example.com"
+              /></label>
+              <label
+                >Telefon<input
+                  type="tel"
+                  id="phone"
+                  autocomplete="tel"
+                  maxlength="80"
+                  placeholder="+48 500 600 700"
+              /></label>
+              <label class="full-width"
+                >Miejscowość<input
+                  id="address"
+                  autocomplete="address-level2"
+                  maxlength="300"
+                  placeholder="Warszawa, Polska"
+              /></label>
             </div>
-
-            <div class="editor-section">
-                <h3 class="section-title">Profil zawodowy</h3>
-                <textarea id="summary" rows="4" placeholder="Krótko o Twoim doświadczeniu i celach. Wpisz tu słowa kluczowe z ogłoszenia np. 'doświadczony specjalista ds. marketingu z 5-letnim doświadczeniem w e-commerce'..."></textarea>
+            <p class="hint">
+              Do pobrania CV podaj imię i nazwisko oraz e-mail lub telefon.
+            </p>
+          </section>
+          <section class="editor-section">
+            <h2>Linki i portfolio</h2>
+            <div class="form-grid">
+              <label class="full-width"
+                >LinkedIn<input
+                  id="linkedin"
+                  inputmode="url"
+                  maxlength="2048"
+                  placeholder="linkedin.com/in/twoj-profil"
+              /></label>
+              <label
+                >GitHub<input
+                  id="github"
+                  inputmode="url"
+                  maxlength="2048"
+                  placeholder="github.com/twoj-profil"
+              /></label>
+              <label
+                >Strona / portfolio<input
+                  id="website"
+                  inputmode="url"
+                  maxlength="2048"
+                  placeholder="twoja-strona.pl"
+              /></label>
             </div>
-
-            <div class="editor-section ats-section">
-                <h3 class="section-title">🤖 Słowa kluczowe ATS <span class="ats-badge">ATS</span></h3>
-                <p class="ats-hint">Skopiuj najważniejsze słowa kluczowe z ogłoszenia o pracę. Zostaną one użyte tylko w wersji ATS PDF jako ukryta sekcja zwiększająca dopasowanie.</p>
-                <input type="text" id="atsJobTitle" placeholder="Dokładny tytuł stanowiska z ogłoszenia np. 'Specjalista ds. sprzedaży B2B'">
-                <textarea id="atsKeywords" rows="3" style="margin-top:8px" placeholder="Słowa kluczowe z oferty oddzielone przecinkami np. obsługa klienta, fakturowanie, CRM, Excel, negocjacje, KPI..."></textarea>
+            <div
+              id="websitesContainer"
+              class="items-container"
+              data-collection="websites"
+            ></div>
+            <button type="button" data-add="websites" class="btn btn-dashed">
+              + Dodaj inny link
+            </button>
+          </section>
+          <section class="editor-section">
+            <h2>Profil zawodowy</h2>
+            <label class="sr-only" for="summary">Profil zawodowy</label>
+            <textarea
+              id="summary"
+              rows="4"
+              maxlength="10000"
+              placeholder="W 2–4 zdaniach opisz doświadczenie, specjalizację i to, co możesz wnieść do zespołu."
+            ></textarea>
+            <p class="hint">
+              Podawaj konkretne, zgodne z prawdą informacje. Najlepsze przykłady
+              pokazują: działanie → rezultat → liczba.
+            </p>
+          </section>
+          <section class="editor-section">
+            <h2>Doświadczenie zawodowe</h2>
+            <p class="hint">
+              Ustaw kolejność strzałkami lub przeciągnij uchwyt ⠿. Przy jednym
+              stanowisku możesz dodać kilka okresów zatrudnienia.
+            </p>
+            <div
+              id="experienceContainer"
+              class="items-container"
+              data-collection="experience"
+            ></div>
+            <button type="button" data-add="experience" class="btn btn-dashed">
+              + Dodaj stanowisko
+            </button>
+          </section>
+          <section class="editor-section">
+            <h2>Edukacja</h2>
+            <div
+              id="educationContainer"
+              class="items-container"
+              data-collection="education"
+            ></div>
+            <button type="button" data-add="education" class="btn btn-dashed">
+              + Dodaj szkołę / uczelnię
+            </button>
+          </section>
+          <section class="editor-section">
+            <h2>Umiejętności</h2>
+            <label for="skills">Narzędzia i umiejętności twarde</label>
+            <textarea
+              id="skills"
+              rows="3"
+              maxlength="10000"
+              placeholder="Excel, SAP, SQL, analiza danych"
+            ></textarea>
+            <p class="hint">
+              Oddzielaj przecinkami lub wpisuj w osobnych wierszach.
+            </p>
+            <label for="softSkills">Kompetencje miękkie</label>
+            <textarea
+              id="softSkills"
+              rows="3"
+              maxlength="10000"
+              placeholder="Zarządzanie zespołem, negocjacje"
+            ></textarea>
+          </section>
+          <section class="editor-section">
+            <h2>JĘZYKI</h2>
+            <div
+              id="languagesContainer"
+              class="items-container"
+              data-collection="languages"
+            ></div>
+            <button type="button" data-add="languages" class="btn btn-dashed">
+              + Dodaj język
+            </button>
+          </section>
+          <section class="editor-section">
+            <h2>Certyfikaty</h2>
+            <div
+              id="certificatesContainer"
+              class="items-container"
+              data-collection="certificates"
+            ></div>
+            <button
+              type="button"
+              data-add="certificates"
+              class="btn btn-dashed"
+            >
+              + Dodaj certyfikat
+            </button>
+          </section>
+          <section class="editor-section">
+            <h2>Projekty <span class="optional">opcjonalnie</span></h2>
+            <div
+              id="projectsContainer"
+              class="items-container"
+              data-collection="projects"
+            ></div>
+            <button type="button" data-add="projects" class="btn btn-dashed">
+              + Dodaj projekt
+            </button>
+          </section>
+          <section class="editor-section">
+            <h2>
+              Staże i wolontariat <span class="optional">opcjonalnie</span>
+            </h2>
+            <div
+              id="activitiesContainer"
+              class="items-container"
+              data-collection="activities"
+            ></div>
+            <button type="button" data-add="activities" class="btn btn-dashed">
+              + Dodaj staż / wolontariat
+            </button>
+          </section>
+          <section class="editor-section">
+            <h2>Klauzula w CV <span class="optional">opcjonalnie</span></h2>
+            <label for="rodoClause" class="sr-only">Treść klauzuli</label>
+            <textarea
+              id="rodoClause"
+              rows="4"
+              maxlength="10000"
+              placeholder="Wklej treść klauzuli, którą chcesz umieścić w CV."
+            ></textarea>
+            <p class="hint">
+              Puste pole nie pojawi się w dokumencie. Treść będzie na końcu CV,
+              z miejscem dopasowanym do jej długości.
+            </p>
+          </section>
+          <section class="editor-section">
+            <h2>Układ dokumentu</h2>
+            <div class="form-grid">
+              <label
+                >Szablon<select id="template">
+                  <option value="modern" selected>
+                    Nowoczesny — dwie kolumny
+                  </option>
+                  <option value="classic">Klasyczny — jedna kolumna</option>
+                </select></label
+              >
+              <label
+                >Wielkość tekstu<select id="fontSize">
+                  <option value="10">Kompaktowy — 10 pkt</option>
+                  <option value="10.5" selected>Standardowy — 10,5 pkt</option>
+                  <option value="11">Większy — 11 pkt</option>
+                </select></label
+              >
             </div>
-
-            <div class="editor-section">
-                <h3 class="section-title">Doświadczenie</h3>
-                <div id="experienceContainer"></div>
-                <button id="btnAddExperience" class="btn btn-dashed full-width">+ Dodaj pozycję</button>
+            <h3>Kolejność sekcji</h3>
+            <div class="extra-visibility">
+              <label
+                ><input
+                  type="checkbox"
+                  id="showPhoto"
+                  data-section-visible="photo"
+                  checked
+                />
+                Zdjęcie w PDF</label
+              >
+              <label
+                ><input
+                  type="checkbox"
+                  id="showLinks"
+                  data-section-visible="links"
+                  checked
+                />
+                Linki w PDF</label
+              >
             </div>
-
-            <div class="editor-section">
-                <h3 class="section-title">Edukacja</h3>
-                <div id="educationContainer"></div>
-                <button id="btnAddEducation" class="btn btn-dashed full-width">+ Dodaj szkołę</button>
-            </div>
-
-            <div class="editor-section">
-                <h3 class="section-title">Umiejętności Twarde</h3>
-                <p class="ats-hint">Kopiuj nazwy narzędzi i technologii wprost z ogłoszenia — ATS szuka dokładnych dopasowań.</p>
-                <textarea id="skills" placeholder="np. Microsoft Excel, SAP, Photoshop, React, SQL — oddziel przecinkami"></textarea>
-            </div>
-
-            <div class="editor-section">
-                <h3 class="section-title">Kompetencje Miękkie</h3>
-                <p class="ats-hint">Używaj sformułowań z ogłoszenia np. 'zarządzanie zespołem' zamiast 'lider'.</p>
-                <textarea id="softSkills" placeholder="np. Zarządzanie zespołem, Komunikatywność, Praca pod presją czasu — oddziel przecinkami"></textarea>
-            </div>
-
-            <div class="editor-section">
-                <h3 class="section-title">Certyfikaty</h3>
-                <div id="certificatesContainer"></div>
-                <button id="btnAddCertificate" class="btn btn-dashed full-width">+ Dodaj certyfikat</button>
-            </div>
-
-            <div class="editor-section">
-                <h3 class="section-title">Języki obce</h3>
-                <div id="languagesContainer"></div>
-                <button id="btnAddLanguage" class="btn btn-dashed full-width">+ Dodaj język</button>
-            </div>
-
-            <div class="editor-section">
-                <h3 class="section-title">Klauzula RODO</h3>
-                <textarea id="rodoClause" class="text-small" rows="4"></textarea>
-            </div>
+            <p class="hint" id="sectionOrderHint">
+              Zaznaczone sekcje są widoczne w PDF. Odznacz, aby ukryć sekcję bez
+              usuwania danych.
+            </p>
+            <div
+              id="sectionOrder"
+              class="section-order"
+              data-sort-sections="true"
+            ></div>
+          </section>
+        </form>
+        <footer class="sidebar-footer">
+          <button type="button" id="btnSaveCV" class="btn btn-outline">
+            Zapisz projekt .json</button
+          ><button type="button" id="btnNewCV" class="text-button">
+            Nowe CV
+          </button>
+        </footer>
+      </aside>
+      <main class="preview-stage">
+        <header class="preview-toolbar">
+          <div>
+            <span class="eyebrow">PODGLĄD DOKUMENTU</span>
+            <h2>Twoje CV, gotowe do wysłania</h2>
+            <p id="pdfStatus" role="status">Przygotowuję podgląd…</p>
+          </div>
+          <button type="button" id="btnDownloadPDF" class="btn btn-primary">
+            Pobierz PDF ↓
+          </button>
+        </header>
+        <div id="notification" class="notification" role="status" hidden></div>
+        <div class="preview-controls">
+          <span id="pageCount">A4 · PDF z tekstem</span
+          ><label
+            >Powiększenie
+            <select id="previewZoom">
+              <option value="fit">Dopasuj</option>
+              <option value="0.75">75%</option>
+              <option value="1">100%</option>
+              <option value="1.25">125%</option>
+            </select></label
+          ><button type="button" id="btnRefresh" class="text-button">
+            Odśwież podgląd
+          </button>
         </div>
-
-        <div class="sidebar-footer">
-            <button id="btnSaveCV" class="btn btn-success full-width">💾 Zapisz Projekt</button>
+        <div
+          id="pdfPages"
+          class="pdf-pages"
+          aria-label="Strony wygenerowanego CV"
+          aria-busy="true"
+        ></div>
+      </main>
+    </div>
+    <dialog
+      id="historyDialog"
+      class="workspace-dialog"
+      aria-labelledby="historyTitle"
+    >
+      <div class="dialog-heading">
+        <h2 id="historyTitle">Historia zmian</h2>
+        <button
+          type="button"
+          id="btnCloseHistory"
+          class="icon-button"
+          aria-label="Zamknij historię"
+        >
+          ×
+        </button>
+      </div>
+      <p class="hint">
+        Historia bieżącej wersji w tej sesji. Możesz cofać, ponawiać lub
+        przywrócić wybrany stan. Skróty: Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z.
+      </p>
+      <div id="historyList" class="workspace-list"></div>
+    </dialog>
+    <dialog
+      id="libraryDialog"
+      class="workspace-dialog"
+      aria-labelledby="libraryTitle"
+    >
+      <div class="dialog-heading">
+        <h2 id="libraryTitle">Biblioteka wersji CV</h2>
+        <button
+          type="button"
+          id="btnCloseLibrary"
+          class="icon-button"
+          aria-label="Zamknij bibliotekę"
+        >
+          ×
+        </button>
+      </div>
+      <label for="libraryVersionName">Nazwa bieżącej wersji</label
+      ><input
+        id="libraryVersionName"
+        maxlength="120"
+        placeholder="np. CV — specjalista ds. sprzedaży"
+      />
+      <div class="dialog-actions">
+        <button type="button" id="btnStoreVersion" class="btn btn-primary">
+          Zapisz wersję</button
+        ><button type="button" id="btnCopyVersion" class="btn btn-outline">
+          Zapisz jako kopię
+        </button>
+      </div>
+      <p id="libraryStatus" class="hint" role="status"></p>
+      <button type="button" id="btnBackDraft" class="text-button" hidden>
+        Wróć do niezapisanego szkicu
+      </button>
+      <div id="libraryList" class="workspace-list"></div>
+    </dialog>
+    <dialog id="cropDialog" aria-labelledby="cropTitle">
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow">ZDJĘCIE DO CV</span>
+          <h2 id="cropTitle">Ustaw kadr</h2>
         </div>
-    </aside>
-
-    <main class="preview-stage">
-        <div class="preview-toolbar">
-            <span class="preview-label">A4 • Czysty Wektorowy Tekst • Prawdziwy PDF</span>
-            <div class="toolbar-btns">
-                <button id="btnDownloadATS" class="btn btn-ats">🤖 Pobierz ATS PDF</button>
-                <button id="btnDownloadPDF" class="btn btn-primary">⬇ Pobierz PDF</button>
-            </div>
-        </div>
-
-        <div class="cv-paper-container">
-            <div id="cvContent" class="cv-paper">
-                <header class="cv-header-modern">
-                    <div class="header-left">
-                        <h1 id="cvName">Twoje Imię</h1>
-                        <h2 id="cvTitle">Stanowisko</h2>
-                        <p id="cvSummary" class="cv-summary-text"></p>
-                    </div>
-                    <div class="header-right">
-                        <img id="cvPhoto" class="cv-avatar hidden" src="">
-                        <div id="cvContact" class="cv-contact-list"></div>
-                    </div>
-                </header>
-
-                <div class="cv-body-grid">
-                    <div class="cv-main-col">
-                        <section id="experienceSection" class="cv-section hidden">
-                            <h3 class="cv-heading">Doświadczenie Zawodowe</h3>
-                            <div id="cvExperience"></div>
-                        </section>
-                        
-                        <section id="educationSection" class="cv-section hidden">
-                            <h3 class="cv-heading">Edukacja</h3>
-                            <div id="cvEducation"></div>
-                        </section>
-                    </div>
-
-                    <div class="cv-side-col">
-                        <section id="skillsSection" class="cv-section hidden">
-                            <h3 class="cv-heading">Umiejętności</h3>
-                            <div id="cvSkills" class="tags-cloud"></div>
-                        </section>
-
-                        <section id="softSkillsSection" class="cv-section hidden">
-                            <h3 class="cv-heading">Kompetencje miękkie</h3>
-                            <div id="cvSoftSkills" class="tags-cloud"></div>
-                        </section>
-
-                        <section id="languagesSection" class="cv-section hidden">
-                            <h3 class="cv-heading">Języki</h3>
-                            <div id="cvLanguages"></div>
-                        </section>
-
-                        <section id="certificatesSection" class="cv-section hidden">
-                            <h3 class="cv-heading">Certyfikaty</h3>
-                            <div id="cvCertificates"></div>
-                        </section>
-                        
-                        <section id="linksSection" class="cv-section hidden">
-                            <h3 class="cv-heading">Linki</h3>
-                            <div id="cvLinksList"></div>
-                        </section>
-                    </div>
-                </div>
-
-                <footer id="rodoSection" class="cv-rodo hidden">
-                    <p id="cvRodo"></p>
-                </footer>
-            </div>
-        </div>
-    </main>
-</div>
-
-<script src="script.js" defer></script>
-</body>
+        <button
+          type="button"
+          id="btnCancelCrop"
+          class="icon-button"
+          aria-label="Zamknij kadrowanie"
+        >
+          ×
+        </button>
+      </div>
+      <p class="hint">
+        Przeciągnij zdjęcie myszką lub palcem. Suwakami ustaw powiększenie i
+        pozycję. Ten sam kadr pojawi się w PDF.
+      </p>
+      <canvas
+        id="cropCanvas"
+        width="600"
+        height="800"
+        tabindex="0"
+        aria-label="Kadr zdjęcia 3 do 4. Przesuń zdjęcie przeciąganiem, strzałkami klawiatury lub suwakami."
+      ></canvas>
+      <label
+        >Powiększenie<input
+          id="cropZoom"
+          type="range"
+          min="1"
+          max="3"
+          step="0.01"
+          value="1"
+      /></label>
+      <label
+        >Poziomo<input
+          id="cropX"
+          type="range"
+          min="-1"
+          max="1"
+          step="0.01"
+          value="0"
+      /></label>
+      <label
+        >Pionowo<input
+          id="cropY"
+          type="range"
+          min="-1"
+          max="1"
+          step="0.01"
+          value="0"
+      /></label>
+      <div class="dialog-actions">
+        <button type="button" id="btnCenterCrop" class="btn btn-outline">
+          Wycentruj</button
+        ><button type="button" id="btnApplyCrop" class="btn btn-primary">
+          Zastosuj kadr
+        </button>
+      </div>
+    </dialog>
+    <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+      <h2 id="confirmTitle">Potwierdź zmianę</h2>
+      <p id="confirmMessage"></p>
+      <div class="dialog-actions">
+        <button id="btnConfirmCancel" type="button" class="btn btn-outline">
+          Anuluj</button
+        ><button id="btnConfirmAccept" type="button" class="btn btn-primary">
+          Kontynuuj
+        </button>
+      </div>
+    </dialog>
+  </body>
 </html>

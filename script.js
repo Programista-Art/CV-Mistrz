@@ -1,809 +1,1237 @@
-const state = {
-    photoBase64: '',
+"use strict";
+const Core = window.CvCore;
+const DRAFT_KEY = "cv-mistrz.draft.v3";
+const LEGACY_DRAFT_KEY = "cv-mistrz.draft.v2";
+const AUTOSAVE_KEY = "cv-mistrz.autosave-enabled";
+const $ = (id) => document.getElementById(id);
+let model = Core.empty();
+const session = {
+  autosave: true,
+  revision: 0,
+  previewToken: 0,
+  buffer: null,
+  bufferKey: "",
+  pdf: null,
+  pages: 0,
+  crop: null,
+  dragging: null,
 };
-
-// --- Helpery ---
-const escapeHtml = (text) => {
-    if (!text) return '';
-    return text.replace(/[&<>"']/g, function(m) {
-        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m];
-    });
+const personalIds = {
+  ...Object.fromEntries(Core.PERSONAL.map((key) => [key, key])),
+  rodo: "rodoClause",
 };
-
-const formatUrl = (url) => {
-    if (!url) return '';
-    if (!/^https?:\/\//i.test(url)) return 'https://' + url;
-    return url;
-};
-
-const renderLinkOrText = (text, url, className = '') => {
-    const safeText = escapeHtml(text);
-    if (!url) return `<span class="${className}">${safeText}</span>`;
-    return `<a href="${formatUrl(url)}" target="_blank" class="${className}">${safeText} 🔗</a>`;
-};
-
-// --- Inicjalizacja ---
-document.addEventListener('DOMContentLoaded', () => {
-    initEvents();
-    addExperience();
-    addEducation();
-    generateCV();
-});
-
-function initEvents() {
-    document.getElementById('btnUploadPhoto').onclick = () => document.getElementById('photoUpload').click();
-    document.getElementById('photoUpload').onchange = handlePhoto;
-    document.getElementById('btnRemovePhoto').onclick = removePhoto;
-
-    document.getElementById('btnAddExperience').onclick = addExperience;
-    document.getElementById('btnAddCertificate').onclick = addCertificate;
-    document.getElementById('btnAddEducation').onclick = addEducation;
-    document.getElementById('btnAddLanguage').onclick = addLanguage;
-    document.getElementById('btnAddWebsite').onclick = addWebsite;
-
-    document.querySelector('.scrollable-form').addEventListener('input', debounce(generateCV, 300));
-    
-    document.getElementById('btnDownloadPDF').onclick = downloadPDF;
-    document.getElementById('btnDownloadATS').onclick = downloadATSPDF;
-    document.getElementById('btnSaveCV').onclick = saveCV;
-    document.getElementById('btnLoadCV').onclick = () => document.getElementById('loadFile').click();
-    document.getElementById('loadFile').onchange = loadCV;
-
-    const rodoText = "Wyrażam zgodę na przetwarzanie moich danych osobowych dla potrzeb niezbędnych do realizacji procesu rekrutacji (zgodnie z ustawą z dnia 10 maja 2018 roku o ochronie danych osobowych oraz zgodnie z RODO).";
-    document.getElementById('rodoClause').value = rodoText;
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
-
-// --- Dynamiczne Pola Formularza ---
-function createSection(html) {
-    const div = document.createElement('div');
-    div.className = 'dynamic-item';
-    div.innerHTML = `<button class="remove-btn" onclick="this.parentElement.remove(); generateCV()">×</button>` + html;
-    return div;
+function button(text, action, className = "icon-button", label = text) {
+  const node = el("button", className, text);
+  node.type = "button";
+  node.dataset.action = action;
+  node.setAttribute("aria-label", label);
+  node.title = label;
+  return node;
 }
-
-function addExperience() {
-    const html = `
-        <div class="form-grid">
-            <div class="input-group full-width"><input type="text" class="exp-title" placeholder="Stanowisko — użyj tytułu z ogłoszenia np. 'Specjalista ds. sprzedaży'"></div>
-            <div class="input-group"><input type="text" class="exp-company" placeholder="Firma"></div>
-            <div class="input-group"><input type="text" class="exp-date" placeholder="np. 01/2020 – 06/2023"></div>
-            <div class="input-group full-width"><input type="url" class="exp-link" placeholder="Link do projektu/firmy (opcjonalne)"></div>
-            <div class="input-group full-width"><textarea class="exp-desc" placeholder="Opisz osiągnięcia liczbami np. 'Zwiększyłem sprzedaż o 30%, zarządzałem zespołem 5 osób, wdrożyłem CRM dla 200 klientów'. Używaj słów z ogłoszenia." style="min-height:70px"></textarea></div>
-        </div>
-    `;
-    document.getElementById('experienceContainer').appendChild(createSection(html));
+function debounce(fn, delay) {
+  let timer;
+  const debounced = (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delay);
+  };
+  debounced.cancel = () => clearTimeout(timer);
+  return debounced;
 }
-
-function addCertificate() {
-    const html = `
-        <div class="form-grid">
-            <div class="input-group full-width"><input type="text" class="cert-name" placeholder="Nazwa Certyfikatu"></div>
-            <div class="input-group"><input type="text" class="cert-issuer" placeholder="Wydawca"></div>
-            <div class="input-group"><input type="text" class="cert-date" placeholder="Data"></div>
-            <div class="input-group full-width"><input type="url" class="cert-link" placeholder="Link do certyfikatu (URL)"></div>
-        </div>
-    `;
-    document.getElementById('certificatesContainer').appendChild(createSection(html));
-}
-
-function addEducation() {
-    const html = `
-        <div class="form-grid">
-            <div class="input-group full-width"><input type="text" class="edu-school" placeholder="Uczelnia / Szkoła"></div>
-            <div class="input-group"><input type="text" class="edu-city" placeholder="Miejscowość"></div>
-            <div class="input-group"><input type="text" class="edu-date" placeholder="np. 09/2018 – 06/2022"></div>
-            <div class="input-group full-width"><input type="text" class="edu-degree" placeholder="Kierunek / Tytuł np. Licencjat, Marketing i komunikacja"></div>
-        </div>
-    `;
-    document.getElementById('educationContainer').appendChild(createSection(html));
-}
-
-function addLanguage() {
-    const html = `
-        <div class="form-grid">
-            <div class="input-group"><input type="text" class="lang-name" placeholder="Język"></div>
-            <div class="input-group">
-                <select class="lang-level">
-                    <option value="A1">A1</option><option value="A2">A2</option>
-                    <option value="B1">B1</option><option value="B2" selected>B2</option>
-                    <option value="C1">C1</option><option value="C2">C2</option>
-                    <option value="Native">Ojczysty</option>
-                </select>
-            </div>
-        </div>
-    `;
-    document.getElementById('languagesContainer').appendChild(createSection(html));
-}
-
-function addWebsite() {
-    const html = `
-        <div class="form-grid">
-            <div class="input-group"><input type="text" class="web-label" placeholder="Etykieta (np. Portfolio)"></div>
-            <div class="input-group"><input type="url" class="web-url" placeholder="URL"></div>
-        </div>
-    `;
-    document.getElementById('websitesContainer').appendChild(createSection(html));
-}
-
-// --- Generowanie Podglądu na żywo (HTML) ---
-function generateCV() {
-    document.getElementById('cvName').textContent = document.getElementById('fullName').value || 'Imię i Nazwisko';
-    
-    const jobTitleInput = document.getElementById('jobTitle').value;
-    const cvTitleEl = document.getElementById('cvTitle');
-    if (jobTitleInput) {
-        cvTitleEl.textContent = jobTitleInput;
-        cvTitleEl.classList.remove('hidden');
-    } else {
-        cvTitleEl.classList.add('hidden');
-    }
-
-    document.getElementById('cvSummary').textContent = document.getElementById('summary').value;
-
-    let contactHtml = '';
-    const email = document.getElementById('email').value;
-    const phone = document.getElementById('phone').value;
-    const address = document.getElementById('address').value;
-    if (email) contactHtml += `<div>📧 <a href="mailto:${email}">${escapeHtml(email)}</a></div>`;
-    if (phone) contactHtml += `<div>📱 ${escapeHtml(phone)}</div>`;
-    if (address) contactHtml += `<div>📍 ${escapeHtml(address)}</div>`;
-    
-    const linkedin = document.getElementById('linkedin').value;
-    const github = document.getElementById('github').value;
-    const website = document.getElementById('website').value;
-    if (linkedin) contactHtml += `<div>💼 ${renderLinkOrText('LinkedIn', linkedin)}</div>`;
-    if (github) contactHtml += `<div>💻 ${renderLinkOrText('GitHub', github)}</div>`;
-    if (website) contactHtml += `<div>🌐 ${renderLinkOrText('WWW', website)}</div>`;
-    document.getElementById('cvContact').innerHTML = contactHtml;
-
-    const img = document.getElementById('cvPhoto');
-    if (state.photoBase64) {
-        img.src = state.photoBase64;
-        img.classList.remove('hidden');
-    } else {
-        img.classList.add('hidden');
-    }
-
-    renderExperience();
-    renderEducation();
-    renderCertificates();
-    renderWebsites();
-    renderSkills();
-    renderSoftSkills();
-    renderLanguages();
-
-    const rodo = document.getElementById('rodoClause').value;
-    document.getElementById('cvRodo').textContent = rodo;
-    document.getElementById('rodoSection').classList.toggle('hidden', !rodo);
-}
-
-function renderExperience() {
-    let html = '';
-    document.querySelectorAll('#experienceContainer .dynamic-item').forEach(item => {
-        const title = item.querySelector('.exp-title').value;
-        const company = item.querySelector('.exp-company').value;
-        const date = item.querySelector('.exp-date').value;
-        const desc = item.querySelector('.exp-desc').value;
-        const link = item.querySelector('.exp-link').value;
-        if (title) {
-            html += `<div class="cv-item">
-                <div class="cv-item-header"><div class="cv-item-title">${escapeHtml(title)}</div><div class="cv-item-date">${escapeHtml(date)}</div></div>
-                <div class="cv-item-subtitle">${renderLinkOrText(company, link)}</div>
-                <div class="cv-item-desc">${escapeHtml(desc)}</div>
-            </div>`;
-        }
-    });
-    toggleSection('experienceSection', html);
-}
-
-function renderEducation() {
-    let html = '';
-    document.querySelectorAll('#educationContainer .dynamic-item').forEach(item => {
-        const school = item.querySelector('.edu-school').value;
-        const city = item.querySelector('.edu-city').value;
-        const degree = item.querySelector('.edu-degree').value;
-        const date = item.querySelector('.edu-date').value;
-        if (school) {
-            const cityText = city ? `, ${escapeHtml(city)}` : '';
-            html += `<div class="cv-item">
-                <div class="cv-item-header"><div class="cv-item-title">${escapeHtml(school)}${cityText}</div><div class="cv-item-date">${escapeHtml(date)}</div></div>
-                <div class="cv-item-desc">${escapeHtml(degree)}</div>
-            </div>`;
-        }
-    });
-    toggleSection('educationSection', html);
-}
-
-function renderCertificates() {
-    let html = '';
-    document.querySelectorAll('#certificatesContainer .dynamic-item').forEach(item => {
-        const name = item.querySelector('.cert-name').value;
-        const issuer = item.querySelector('.cert-issuer').value;
-        const date = item.querySelector('.cert-date').value;
-        const link = item.querySelector('.cert-link').value;
-        if (name) {
-            html += `<div class="cv-item">
-                <div class="cv-item-title" style="font-size:0.9rem">${renderLinkOrText(name, link)}</div>
-                <div class="cv-item-date">${escapeHtml(issuer)} ${date ? `• ${date}` : ''}</div>
-            </div>`;
-        }
-    });
-    toggleSection('certificatesSection', html);
-}
-
-function renderWebsites() {
-    let html = '';
-    document.querySelectorAll('#websitesContainer .dynamic-item').forEach(item => {
-        const label = item.querySelector('.web-label').value;
-        const url = item.querySelector('.web-url').value;
-        if(label && url) html += `<div>🔗 ${renderLinkOrText(label, url)}</div>`;
-    });
-    toggleSection('linksSection', html);
-}
-
-function renderSkills() {
-    const val = document.getElementById('skills').value;
-    const html = val ? val.split(',').filter(s=>s.trim()).map(s => `<span class="tag">${escapeHtml(s.trim())}</span>`).join('') : '';
-    toggleSection('skillsSection', html);
-}
-
-function renderSoftSkills() {
-    const val = document.getElementById('softSkills').value;
-    const html = val ? val.split(',').filter(s=>s.trim()).map(s => `<span class="tag tag-soft">${escapeHtml(s.trim())}</span>`).join('') : '';
-    toggleSection('softSkillsSection', html);
-}
-
-function renderLanguages() {
-    let html = '';
-    document.querySelectorAll('#languagesContainer .dynamic-item').forEach(item => {
-        const name = item.querySelector('.lang-name').value;
-        const level = item.querySelector('.lang-level').value;
-        if(name) html += `<div style="margin-bottom:4px"><strong>${escapeHtml(name)}</strong>: ${level}</div>`;
-    });
-    toggleSection('languagesSection', html);
-}
-
-function toggleSection(id, content) {
-    const el = document.getElementById(id);
-    const container = el.querySelector('.tags-cloud') || el.querySelector('div') || el;
-    if (content && content.trim().length > 0) {
-        container.innerHTML = content;
-        el.classList.remove('hidden');
-    } else {
-        el.classList.add('hidden');
-    }
-}
-
-// --- Foto ---
-function handlePhoto(e) {
-    const file = e.target.files[0];
-    if(file){
-        const r = new FileReader();
-        r.onload = (ev) => {
-            state.photoBase64 = ev.target.result;
-            document.getElementById('photoPreview').src = state.photoBase64;
-            document.getElementById('btnRemovePhoto').style.display = 'inline-block';
-            generateCV();
-        }
-        r.readAsDataURL(file);
-    }
-}
-
-function removePhoto() {
-    state.photoBase64 = '';
-    document.getElementById('photoPreview').src = 'https://via.placeholder.com/100?text=Foto';
-    document.getElementById('btnRemovePhoto').style.display = 'none';
-    generateCV();
-}
-
-function debounce(func, wait) {
-    let timeout;
-    return function(...args) {
-        clearTimeout(timeout);
-        timeout = setTimeout(() => func.apply(this, args), wait);
+function notify(message, error = false, undo) {
+  const box = $("notification");
+  box.className = "notification" + (error ? " error" : "");
+  box.replaceChildren(el("span", "", message));
+  box.hidden = false;
+  if (undo) {
+    const control = button("Cofnij", "undo", "text-button");
+    control.onclick = () => {
+      undo();
+      box.hidden = true;
     };
+    box.append(" ", control);
+  }
 }
-
-
-// =========================================================================
-// SYSTEM EXPORTU: NATYWNY WEKTOROWY PDF (PDFMAKE)
-// =========================================================================
-
-function downloadPDF() {
-    const name = document.getElementById('fullName').value || 'Imię i Nazwisko';
-    const jobTitle = document.getElementById('jobTitle').value;
-    const summary = document.getElementById('summary').value;
-    
-    // Zbieranie kontaktów
-    const email = document.getElementById('email').value;
-    const phone = document.getElementById('phone').value;
-    const address = document.getElementById('address').value;
-    const linkedin = document.getElementById('linkedin').value;
-    const github = document.getElementById('github').value;
-    const website = document.getElementById('website').value;
-    
-    const contactStack = [];
-    if (email) contactStack.push({ text: email, link: 'mailto:'+email, style: 'contactText' });
-    if (phone) contactStack.push({ text: phone, style: 'contactText' });
-    if (address) contactStack.push({ text: address, style: 'contactText' });
-    if (linkedin) contactStack.push({ text: 'LinkedIn', link: formatUrl(linkedin), style: 'contactLink' });
-    if (github) contactStack.push({ text: 'GitHub', link: formatUrl(github), style: 'contactLink' });
-    if (website) contactStack.push({ text: 'Portfolio', link: formatUrl(website), style: 'contactLink' });
-
-    // Lewa kolumna nagłówka (Dane)
-    const headerColumns = [
-        {
-            width: '*',
-            stack: [
-                { text: name, style: 'nameStyle' },
-                jobTitle ? { text: jobTitle, style: 'jobTitleStyle' } : null,
-                summary ? { text: summary, style: 'summaryStyle' } : null
-            ].filter(Boolean)
-        }
-    ];
-
-    // Prawa kolumna nagłówka (Zdjecie + Kontakty)
-    const rightHeaderStack = [];
-    if (state.photoBase64) {
-        rightHeaderStack.push({
-            image: state.photoBase64,
-            width: 80,
-            alignment: 'right',
-            margin: [0, 0, 0, 10]
+function confirmAction(message) {
+  return new Promise((resolve) => {
+    const dialog = $("confirmDialog");
+    $("confirmMessage").textContent = message;
+    $("btnConfirmAccept").onclick = () => dialog.close("yes");
+    $("btnConfirmCancel").onclick = () => dialog.close("no");
+    dialog.addEventListener(
+      "close",
+      () => resolve(dialog.returnValue === "yes"),
+      { once: true },
+    );
+    dialog.returnValue = "";
+    dialog.showModal();
+  });
+}
+function field(
+  label,
+  key,
+  value,
+  { type = "text", full = false, placeholder = "", options } = {},
+) {
+  const wrapper = el("label", full ? "full-width" : "", label);
+  const input = el(options ? "select" : "input");
+  input.dataset.field = key;
+  if (options)
+    options.forEach((option) => {
+      const node = el("option", "", option);
+      node.value = option;
+      input.append(node);
+    });
+  else {
+    input.type = type;
+    input.maxLength = key === "url" ? 2048 : 300;
+    input.placeholder = placeholder;
+  }
+  input.value = value;
+  wrapper.append(input);
+  return wrapper;
+}
+function toolbar(item, kind, index, count) {
+  const bar = el("div", "item-toolbar");
+  bar.append(
+    button(
+      "⠿",
+      "drag",
+      "icon-button drag-handle",
+      "Przeciągnij pozycję, aby zmienić kolejność",
+    ),
+  );
+  bar.append(
+    el(
+      "span",
+      "item-caption",
+      index +
+        1 +
+        ". " +
+        (item.title ||
+          item.school ||
+          item.name ||
+          item.label ||
+          "Nowa pozycja"),
+    ),
+  );
+  const up = button("↑", "up", "icon-button", "Przesuń pozycję wyżej");
+  up.disabled = index === 0;
+  const down = button("↓", "down", "icon-button", "Przesuń pozycję niżej");
+  down.disabled = index === count - 1;
+  bar.append(
+    up,
+    down,
+    button("×", "remove", "icon-button danger", "Usuń pozycję"),
+  );
+  return bar;
+}
+function descriptionEditor(item) {
+  const wrapper = el("div", "description-editor");
+  const id = "desc_" + item.id;
+  const label = el("label", "", "Opis i osiągnięcia");
+  label.htmlFor = id;
+  const tools = el("div", "description-toolbar");
+  tools.append(
+    button(
+      "• Punkty",
+      "bullets",
+      "",
+      "Wypunktuj zaznaczone lub bieżący wiersz",
+    ),
+    button(
+      "1. Numeracja",
+      "numbers",
+      "",
+      "Ponumeruj zaznaczone lub bieżący wiersz",
+    ),
+  );
+  const symbols = el("select");
+  symbols.setAttribute("aria-label", "Wstaw znak do opisu");
+  symbols.dataset.action = "symbol";
+  [
+    ["", "Wstaw znak"],
+    ["•", "• kropka"],
+    ["–", "– myślnik"],
+    ["→", "→ strzałka"],
+    ["%", "% procent"],
+  ].forEach(([value, text]) => {
+    const option = el("option", "", text);
+    option.value = value;
+    symbols.append(option);
+  });
+  tools.append(symbols);
+  const textarea = el("textarea");
+  textarea.id = id;
+  textarea.dataset.field = "description";
+  textarea.rows = 5;
+  textarea.maxLength = 20000;
+  textarea.value = item.description;
+  textarea.placeholder =
+    "• Wdrożyłam nowy proces obsługi zamówień.\n• Skróciłam czas realizacji o 20%.\nMożesz też pisać zwykłe akapity.";
+  wrapper.append(
+    label,
+    tools,
+    textarea,
+    el(
+      "p",
+      "hint",
+      "Enter kontynuuje listę. Pusty punkt + Enter kończy listę. Zaznacz kilka wierszy, aby zmienić je w punkty.",
+    ),
+  );
+  return wrapper;
+}
+function periodsEditor(item, kind) {
+  const wrapper = el("div", "periods");
+  if (item.legacyDate) {
+    const legacy = el("div", "legacy-date");
+    legacy.append(
+      field(
+        "Daty z poprzedniej wersji projektu",
+        "legacyDate",
+        item.legacyDate,
+      ),
+    );
+    legacy.append(
+      button("Zastąp dokładnymi datami", "convert-dates", "text-button"),
+    );
+    wrapper.append(legacy);
+  }
+  item.periods.forEach((period, index) => {
+    const row = el("div", "period-row");
+    row.dataset.period = index;
+    const heading = el("div", "period-heading");
+    heading.append(
+      el("span", "", "Okres " + (index + 1)),
+      button(
+        "×",
+        "remove-period",
+        "icon-button danger",
+        "Usuń okres " + (index + 1),
+      ),
+    );
+    const grid = el("div", "form-grid");
+    const start = field("Od", "start", period.start, { type: "month" });
+    const end = field("Do", "end", period.end, { type: "month" });
+    end.querySelector("input").disabled = period.current;
+    grid.append(start, end);
+    const current = el("label", "checkbox-label");
+    const check = el("input");
+    check.type = "checkbox";
+    check.dataset.field = "current";
+    check.checked = period.current;
+    current.append(check, "Obecnie / w trakcie");
+    row.append(heading, grid, current);
+    wrapper.append(row);
+  });
+  if (kind !== "education" || !item.periods.length)
+    wrapper.append(
+      button(
+        item.periods.length || item.legacyDate
+          ? "+ Dodaj kolejny okres (opcjonalnie)"
+          : "+ Dodaj daty (opcjonalnie)",
+        "add-period",
+        "text-button",
+      ),
+    );
+  return wrapper;
+}
+function renderCollection(kind) {
+  const container = $(kind + "Container");
+  const fragment = document.createDocumentFragment();
+  model[kind].forEach((item, index) => {
+    const card = el("article", "dynamic-item");
+    card.dataset.id = item.id;
+    card.append(toolbar(item, kind, index, model[kind].length));
+    const grid = el("div", "form-grid");
+    if (kind === "experience" || kind === "activities") {
+      grid.append(
+        field("Stanowisko / rola", "title", item.title, { full: true }),
+        field("Firma / organizacja (opcjonalnie)", "company", item.company, {
+          full: true,
+        }),
+        field("Link do firmy / projektu", "url", item.url, {
+          full: true,
+          placeholder: "https://…",
+        }),
+      );
+    } else if (kind === "education") {
+      grid.append(
+        field("Szkoła / uczelnia", "school", item.school, { full: true }),
+        field("Kierunek / tytuł", "degree", item.degree, { full: true }),
+        field("Miejscowość", "city", item.city, { full: true }),
+      );
+    } else if (kind === "projects") {
+      grid.append(
+        field("Nazwa projektu", "title", item.title, { full: true }),
+        field("Twoja rola", "role", item.role, { full: true }),
+        field("Link do projektu", "url", item.url, { full: true }),
+      );
+    } else if (kind === "certificates") {
+      grid.append(
+        field("Nazwa certyfikatu", "name", item.name, { full: true }),
+        field("Wydawca", "issuer", item.issuer),
+        field("Data", "date", item.date, { placeholder: "np. 06.2025" }),
+        field("Link do certyfikatu", "url", item.url, { full: true }),
+      );
+    } else if (kind === "languages")
+      grid.append(
+        field("Język", "name", item.name),
+        field("Poziom", "level", item.level, { options: Core.LEVELS }),
+      );
+    else
+      grid.append(
+        field("Etykieta", "label", item.label),
+        field("Adres strony", "url", item.url),
+      );
+    card.append(grid);
+    if ("periods" in item) card.append(periodsEditor(item, kind));
+    if ("description" in item) card.append(descriptionEditor(item));
+    fragment.append(card);
+  });
+  container.replaceChildren(fragment);
+}
+function renderSectionOrder() {
+  $("sectionOrder").replaceChildren(
+    ...model.settings.sectionOrder.map((key, index, order) => {
+      const row = el("div", "section-order-item");
+      row.dataset.section = key;
+      const visible = !model.settings.hiddenSections.includes(key);
+      row.dataset.hidden = String(!visible);
+      const visibility = el("label", "section-visibility"),
+        checkbox = el("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = visible;
+      checkbox.dataset.sectionVisible = key;
+      checkbox.setAttribute("aria-label", "Pokaż w PDF: " + Core.SECTIONS[key]);
+      visibility.append(checkbox);
+      const up = button("↑", "up", "icon-button", "Przesuń sekcję wyżej");
+      up.disabled = index === 0;
+      const down = button("↓", "down", "icon-button", "Przesuń sekcję niżej");
+      down.disabled = index === order.length - 1;
+      row.append(
+        button("⠿", "drag", "icon-button drag-handle", "Przeciągnij sekcję"),
+        visibility,
+        el(
+          "span",
+          "section-name",
+          Core.sectionLabels(model.settings.language)[key],
+        ),
+        up,
+        down,
+      );
+      return row;
+    }),
+  );
+  $("showPhoto").checked = !model.settings.hiddenSections.includes("photo");
+  $("showLinks").checked = !model.settings.hiddenSections.includes("links");
+  $("sectionOrderHint").textContent =
+    "Odznacz sekcję, aby ukryć ją w PDF bez usuwania danych. " +
+    (model.settings.template === "modern"
+      ? "Kolejność obowiązuje w obrębie każdej kolumny. Domyślnie po prawej: języki, umiejętności, kompetencje miękkie i certyfikaty. Puste sekcje są pomijane."
+      : "Przesuwaj sekcje strzałkami lub uchwytem. Puste sekcje nie trafią do PDF.");
+}
+function renderPhoto() {
+  const present = !!model.photo;
+  $("photoPreview").hidden = !present;
+  $("photoPlaceholder").hidden = present;
+  $("btnCropPhoto").hidden = !present;
+  $("btnRemovePhoto").hidden = !present;
+  if (present) $("photoPreview").src = model.photo.data;
+  else $("photoPreview").removeAttribute("src");
+}
+function renderEditor() {
+  for (const key of Core.PERSONAL)
+    $(personalIds[key]).value = model.personal[key];
+  $("skills").value = model.skills;
+  $("softSkills").value = model.softSkills;
+  $("template").value = model.settings.template;
+  $("fontSize").value = model.settings.fontSize;
+  Core.COLLECTIONS.forEach(renderCollection);
+  renderSectionOrder();
+  renderPhoto();
+}
+function persistDraft() {
+  if (!session.autosave) return;
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(workspaceDraft()));
+    localStorage.removeItem(LEGACY_DRAFT_KEY);
+    persistWorkspaceLibrary();
+    $("saveStatus").textContent =
+      "Zapisano na tym urządzeniu · " +
+      new Date().toLocaleTimeString("pl-PL", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+  } catch (_) {
+    $("saveStatus").textContent =
+      "Nie udało się zapisać roboczo. Zapisz projekt .json.";
+  }
+}
+const scheduleSave = debounce(persistDraft, 350);
+const schedulePreview = debounce(generatePreview, 650);
+function changed(options = {}) {
+  workspaceChanged(options);
+  session.revision++;
+  session.previewToken++;
+  scheduleSave();
+  schedulePreview();
+  $("pdfStatus").textContent = "Zmiany w edytorze · odświeżam PDF…";
+}
+function handleInput(event) {
+  const input = event.target;
+  const personal = Core.PERSONAL.find((key) => personalIds[key] === input.id);
+  if (personal) model.personal[personal] = input.value;
+  else if (["skills", "softSkills"].includes(input.id))
+    model[input.id] = input.value;
+  else if (input.id === "template") {
+    model.settings.template = input.value;
+    renderSectionOrder();
+  } else if (input.id === "fontSize")
+    model.settings.fontSize = Number(input.value);
+  else if (input.dataset.field) {
+    const container = input.closest("[data-collection]"),
+      card = input.closest("[data-id]");
+    if (!container || !card) return;
+    const item = model[container.dataset.collection].find(
+      (value) => value.id === card.dataset.id,
+    );
+    const period = input.closest("[data-period]");
+    if (period) {
+      item.periods[Number(period.dataset.period)][input.dataset.field] =
+        input.type === "checkbox" ? input.checked : input.value;
+      if (input.dataset.field === "current")
+        period.querySelector('[data-field="end"]').disabled = input.checked;
+    } else item[input.dataset.field] = input.value;
+    card.querySelector(".item-caption").textContent =
+      model[container.dataset.collection].indexOf(item) +
+      1 +
+      ". " +
+      (item.title || item.school || item.name || item.label || "Nowa pozycja");
+  } else return;
+  const fieldKey =
+    input.id ||
+    [
+      input.closest("[data-collection]")?.dataset.collection,
+      input.closest("[data-id]")?.dataset.id,
+      input.closest("[data-period]")?.dataset.period,
+      input.dataset.field,
+    ]
+      .filter(Boolean)
+      .join("/");
+  const typing = input.matches(
+    'textarea,input[type="text"],input[type="email"],input[type="tel"],input:not([type])',
+  );
+  const actionLabel = work.pendingTextAction;
+  work.pendingTextAction = null;
+  changed({
+    label:
+      actionLabel ||
+      "Edycja: " +
+        (input.closest("label")?.firstChild?.textContent?.trim() ||
+          input.dataset.field ||
+          input.id),
+    group:
+      !actionLabel && typing
+        ? work.project.activeLanguage + ":" + fieldKey
+        : null,
+  });
+}
+function moveEntry(array, from, to) {
+  if (from === to || to < 0 || to >= array.length) return false;
+  array.splice(to, 0, array.splice(from, 1)[0]);
+  return true;
+}
+function setList(textarea, type) {
+  work.history.group = null;
+  work.pendingTextAction =
+    type === "bullets" ? "Zmieniono wypunktowanie" : "Zmieniono numerację";
+  const value = textarea.value,
+    start = textarea.selectionStart,
+    end = textarea.selectionEnd;
+  const a = value.lastIndexOf("\n", start - 1) + 1;
+  const searchFrom = end > start && value[end - 1] === "\n" ? end - 1 : end;
+  const next = value.indexOf("\n", searchFrom),
+    b = next < 0 ? value.length : next;
+  const lines = value.slice(a, b).split("\n");
+  const prefix = /^\s*(?:[•●▪◦*\-–]|\d+[.)])\s+/;
+  const already = lines.every((line) =>
+    type === "bullets" ? /^\s*•\s/.test(line) : /^\s*\d+\.\s/.test(line),
+  );
+  const replacement = lines
+    .map(
+      (line, index) =>
+        (already ? "" : type === "bullets" ? "• " : index + 1 + ". ") +
+        line.replace(prefix, ""),
+    )
+    .join("\n");
+  textarea.setRangeText(replacement, a, b, "select");
+  textarea.focus();
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+function continueList(event) {
+  const input = event.target;
+  if (
+    event.key !== "Enter" ||
+    event.shiftKey ||
+    input.dataset.field !== "description" ||
+    input.selectionStart !== input.selectionEnd
+  )
+    return;
+  const position = input.selectionStart,
+    start = input.value.lastIndexOf("\n", position - 1) + 1;
+  const line = input.value.slice(start, position),
+    match = /^(\s*)([•●▪◦*\-–]|\d+[.)])\s+(.*)$/.exec(line);
+  if (!match) return;
+  event.preventDefault();
+  if (!match[3].trim()) input.setRangeText("", start, position, "end");
+  else {
+    const numeric = /^(\d+)([.)])$/.exec(match[2]);
+    const marker = numeric ? Number(numeric[1]) + 1 + numeric[2] : match[2];
+    input.setRangeText(
+      "\n" + match[1] + marker + " ",
+      position,
+      position,
+      "end",
+    );
+  }
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+function handleEditorClick(event) {
+  const add = event.target.closest("[data-add]");
+  if (add) {
+    const kind = add.dataset.add;
+    if (model[kind].length >= 100) {
+      notify("W jednej sekcji można dodać maksymalnie 100 pozycji.", true);
+      return;
+    }
+    model[kind].push(Core.newItem(kind));
+    renderCollection(kind);
+    const last = $(kind + "Container").lastElementChild;
+    last.querySelector("input,select")?.focus();
+    changed({ label: "Dodano pozycję: " + (Core.SECTIONS[kind] || "Linki") });
+    return;
+  }
+  const control = event.target.closest("[data-action]");
+  if (!control) return;
+  const action = control.dataset.action,
+    card = control.closest("[data-id]"),
+    section = control.closest("[data-section]");
+  if (section) {
+    if (!["up", "down"].includes(action)) return;
+    const index = model.settings.sectionOrder.indexOf(section.dataset.section);
+    if (
+      moveEntry(
+        model.settings.sectionOrder,
+        index,
+        index + (action === "up" ? -1 : 1),
+      )
+    ) {
+      renderSectionOrder();
+      changed({ label: "Zmieniono kolejność sekcji" });
+    }
+    return;
+  }
+  if (!card) return;
+  const kind = card.closest("[data-collection]").dataset.collection,
+    index = model[kind].findIndex((item) => item.id === card.dataset.id),
+    item = model[kind][index];
+  if (action === "up" || action === "down") {
+    if (moveEntry(model[kind], index, index + (action === "up" ? -1 : 1))) {
+      renderCollection(kind);
+      $(kind + "Container")
+        .children[model[kind].indexOf(item)].querySelector(
+          '[data-action="' + action + '"]',
+        )
+        .focus();
+      changed({
+        label: "Zmieniono kolejność: " + (Core.SECTIONS[kind] || "Linki"),
+      });
+    }
+  }
+  if (action === "remove") {
+    model[kind].splice(index, 1);
+    renderCollection(kind);
+    changed({
+      label:
+        "Usunięto pozycję: " +
+        (item.title ||
+          item.school ||
+          item.name ||
+          item.label ||
+          Core.SECTIONS[kind]),
+    });
+    const project = model;
+    notify("Usunięto pozycję.", false, () => {
+      if (model !== project) return;
+      model[kind].splice(Math.min(index, model[kind].length), 0, item);
+      renderCollection(kind);
+      changed({ label: "Przywrócono usuniętą pozycję" });
+    });
+  }
+  if (action === "add-period") {
+    if (item.periods.length >= 20) {
+      notify("Możesz dodać maksymalnie 20 okresów przy jednej pozycji.", true);
+      return;
+    }
+    item.periods.push({ start: "", end: "", current: false });
+    renderCollection(kind);
+    changed({ label: "Dodano okres zatrudnienia / nauki" });
+  }
+  if (action === "remove-period") {
+    item.periods.splice(
+      Number(control.closest("[data-period]").dataset.period),
+      1,
+    );
+    renderCollection(kind);
+    changed({ label: "Usunięto okres zatrudnienia / nauki" });
+  }
+  if (action === "convert-dates") {
+    const previous = item.legacyDate;
+    item.legacyDate = "";
+    if (!item.periods.length)
+      item.periods.push({ start: "", end: "", current: false });
+    renderCollection(kind);
+    changed({ label: "Zmieniono sposób zapisu dat" });
+    const project = model;
+    notify(
+      "Wprowadź daty w polach Od i Do. Poprzedni zapis: " + previous,
+      false,
+      () => {
+        if (model !== project) return;
+        item.legacyDate = previous;
+        renderCollection(kind);
+        changed({ label: "Przywrócono poprzedni zapis dat" });
+      },
+    );
+  }
+  if (action === "bullets" || action === "numbers")
+    setList(card.querySelector("textarea"), action);
+}
+function startDrag(event) {
+  const handle = event.target.closest('[data-action="drag"]');
+  if (!handle || event.button !== 0) return;
+  event.preventDefault();
+  const row = handle.closest("[data-id],[data-section]"),
+    parent = row.parentElement;
+  session.dragging = {
+    row,
+    parent,
+    target: null,
+    after: false,
+    handle,
+    pointer: event.pointerId,
+    y: event.clientY,
+  };
+  row.classList.add("dragging");
+  handle.setPointerCapture(event.pointerId);
+  session.dragging.scrollTimer = setInterval(() => {
+    const drag = session.dragging;
+    if (!drag) return;
+    const scroll = $("cvForm"),
+      rect = scroll.getBoundingClientRect();
+    if (drag.y < rect.top + 50) scroll.scrollTop -= 14;
+    else if (drag.y > rect.bottom - 50) scroll.scrollTop += 14;
+  }, 35);
+}
+function dragMove(event) {
+  const drag = session.dragging;
+  if (!drag) return;
+  drag.y = event.clientY;
+  drag.parent
+    .querySelectorAll(".drop-before,.drop-after")
+    .forEach((node) => node.classList.remove("drop-before", "drop-after"));
+  const target = document
+    .elementFromPoint(event.clientX, event.clientY)
+    ?.closest("[data-id],[data-section]");
+  drag.target =
+    target && target !== drag.row && target.parentElement === drag.parent
+      ? target
+      : null;
+  if (drag.target) {
+    const rect = target.getBoundingClientRect();
+    drag.after = event.clientY > rect.top + rect.height / 2;
+    target.classList.add(drag.after ? "drop-after" : "drop-before");
+  }
+}
+function finishDrag(event) {
+  const drag = session.dragging;
+  if (!drag) return;
+  // The form may have scrolled beneath a stationary pointer during the drag.
+  if (event.type === "pointerup") dragMove(event);
+  clearInterval(drag.scrollTimer);
+  session.dragging = null;
+  drag.row.classList.remove("dragging");
+  drag.parent
+    .querySelectorAll(".drop-before,.drop-after")
+    .forEach((node) => node.classList.remove("drop-before", "drop-after"));
+  if (drag.handle.hasPointerCapture(drag.pointer))
+    drag.handle.releasePointerCapture(drag.pointer);
+  if (!drag.target || event.type === "pointercancel") return;
+  const sections = !!drag.row.dataset.section,
+    kind = drag.parent.dataset.collection;
+  const array = sections ? model.settings.sectionOrder : model[kind];
+  const from = sections
+    ? array.indexOf(drag.row.dataset.section)
+    : array.findIndex((item) => item.id === drag.row.dataset.id);
+  let to = sections
+    ? array.indexOf(drag.target.dataset.section)
+    : array.findIndex((item) => item.id === drag.target.dataset.id);
+  if (drag.after) to++;
+  if (from < to) to--;
+  if (moveEntry(array, from, to)) {
+    sections ? renderSectionOrder() : renderCollection(kind);
+    changed({ label: "Przeniesiono " + (sections ? "sekcję" : "pozycję") });
+  }
+}
+function pdfBuffer(data, preview = false) {
+  return new Promise((resolve, reject) => {
+    if (!window.pdfMake) {
+      reject(
+        new Error(
+          "Nie udało się uruchomić biblioteki PDF. Sprawdź kompletność folderu vendor.",
+        ),
+      );
+      return;
+    }
+    try {
+      // All fonts/images are local. The public stream API exposes errors,
+      // unlike the callback-only getBuffer API in this pdfMake version.
+      const stream = window.pdfMake
+        .createPdf(Core.buildPdfDefinition(data, { preview }))
+        .getStream({});
+      const chunks = [];
+      let length = 0;
+      stream.on("data", (chunk) => {
+        chunks.push(chunk);
+        length += chunk.length;
+      });
+      stream.on("error", reject);
+      stream.on("end", () => {
+        const bytes = new Uint8Array(length);
+        let offset = 0;
+        chunks.forEach((chunk) => {
+          bytes.set(chunk, offset);
+          offset += chunk.length;
         });
+        resolve(bytes);
+      });
+      stream.end();
+    } catch (error) {
+      reject(error);
     }
-    if (contactStack.length > 0) {
-        rightHeaderStack.push({ stack: contactStack, alignment: 'right' });
-    }
-    if (rightHeaderStack.length > 0) {
-        headerColumns.push({ width: 130, stack: rightHeaderStack });
-    }
-
-    // Budowanie Kolumn:
-    const leftCol = [];
-    
-    const getExperience = () => {
-        const arr = [];
-        document.querySelectorAll('#experienceContainer .dynamic-item').forEach(item => {
-            const t = item.querySelector('.exp-title').value;
-            const c = item.querySelector('.exp-company').value;
-            const d = item.querySelector('.exp-date').value;
-            const desc = item.querySelector('.exp-desc').value;
-            const l = item.querySelector('.exp-link').value;
-            if(t) {
-                arr.push({ columns: [{ text: t, style: 'itemTitle', width: '*' }, { text: d, style: 'itemDate', width: 'auto' }] });
-                let compObj = { text: c, style: 'itemSubtitle' };
-                if(l) { compObj.link = formatUrl(l); compObj.decoration = 'underline'; }
-                arr.push(compObj);
-                if(desc) arr.push({ text: desc, style: 'itemDesc' });
-                else arr.push({ text: '', margin: [0,0,0,12] });
-            }
-        });
-        return arr;
-    };
-    const expData = getExperience();
-    if(expData.length > 0) {
-        leftCol.push({ text: 'DOŚWIADCZENIE ZAWODOWE', style: 'sectionHeader' });
-        leftCol.push(...expData);
-    }
-
-    const getEducation = () => {
-        const arr = [];
-        document.querySelectorAll('#educationContainer .dynamic-item').forEach(item => {
-            const s = item.querySelector('.edu-school').value;
-            const c = item.querySelector('.edu-city').value;
-            const deg = item.querySelector('.edu-degree').value;
-            const d = item.querySelector('.edu-date').value;
-            if (s) {
-                const sc = c ? `${s}, ${c}` : s;
-                arr.push({ columns: [{ text: sc, style: 'itemTitle', width: '*' }, { text: d, style: 'itemDate', width: 'auto' }] });
-                if(deg) arr.push({ text: deg, style: 'itemDesc' });
-                else arr.push({ text: '', margin: [0,0,0,12] });
-            }
-        });
-        return arr;
-    };
-    const eduData = getEducation();
-    if(eduData.length > 0) {
-        leftCol.push({ text: 'EDUKACJA', style: 'sectionHeader' });
-        leftCol.push(...eduData);
-    }
-
-    const rightCol = [];
-    
-    // --- TAGI PDF: tabela z fillColor, 1 tag = 1 wiersz, spójna kolorystyka ---
-    const buildPdfTags = (value, isSoft) => {
-        if (!value) return null;
-        const arr = value.split(',').map(s => s.trim()).filter(Boolean);
-        if (arr.length === 0) return null;
-
-        const tableBody = arr.map(item => ([{
-            text: item,
-            fontSize: 8.5,
-            bold: !isSoft,
-            color: isSoft ? '#475569' : '#1e293b',
-            fillColor: isSoft ? '#f8fafc' : '#e2e8f0',
-            margin: [6, 4, 6, 4],
-            border: [false, false, false, false]
-        }]));
-
-        return {
-            table: {
-                widths: ['*'],
-                body: tableBody
-            },
-            layout: {
-                hLineWidth: (i, node) => (i === 0 || i === node.table.body.length) ? 0 : 4,
-                vLineWidth: () => 0,
-                hLineColor: () => '#ffffff',
-                paddingLeft: () => 0,
-                paddingRight: () => 0,
-                paddingTop: () => 0,
-                paddingBottom: () => 0,
-            },
-            margin: [0, 0, 0, 14]
-        };
-    };
-
-    const skills = document.getElementById('skills').value;
-    const skillsPdfTags = buildPdfTags(skills, false);
-    if (skillsPdfTags) {
-        rightCol.push({ text: 'UMIEJĘTNOŚCI', style: 'sectionHeader' });
-        rightCol.push(skillsPdfTags);
-    }
-
-    const softSkills = document.getElementById('softSkills').value;
-    const softSkillsPdfTags = buildPdfTags(softSkills, true);
-    if (softSkillsPdfTags) {
-        rightCol.push({ text: 'KOMPETENCJE MIĘKKIE', style: 'sectionHeader' });
-        rightCol.push(softSkillsPdfTags);
-    }
-
-    const getLanguages = () => {
-        const arr = [];
-        document.querySelectorAll('#languagesContainer .dynamic-item').forEach(item => {
-            const n = item.querySelector('.lang-name').value;
-            const lvl = item.querySelector('.lang-level').value;
-            if(n) arr.push({ text: [{text: n+': ', bold: true, color: '#0f172a'}, {text: lvl}], style: 'langText' });
-        });
-        if(arr.length > 0) arr[arr.length-1].margin = [0,0,0,15];
-        return arr;
-    };
-    const langData = getLanguages();
-    if(langData.length > 0) {
-        rightCol.push({ text: 'JĘZYKI OBCE', style: 'sectionHeader' });
-        rightCol.push(...langData);
-    }
-
-    const getCerts = () => {
-        const arr = [];
-        document.querySelectorAll('#certificatesContainer .dynamic-item').forEach(item => {
-            const n = item.querySelector('.cert-name').value;
-            const i = item.querySelector('.cert-issuer').value;
-            const d = item.querySelector('.cert-date').value;
-            const l = item.querySelector('.cert-link').value;
-            if(n) {
-                let nameObj = { text: n, style: 'certTitle' };
-                if(l) { nameObj.link = formatUrl(l); nameObj.color = '#2563eb'; nameObj.decoration = 'underline'; }
-                arr.push(nameObj);
-                arr.push({ text: `${i} ${d ? '• '+d : ''}`, style: 'itemDesc' });
-            }
-        });
-        return arr;
-    };
-    const certData = getCerts();
-    if(certData.length > 0) {
-        rightCol.push({ text: 'CERTYFIKATY', style: 'sectionHeader' });
-        rightCol.push(...certData);
-    }
-
-    // Struktura Dokumentu PDF
-    const docDefinition = {
-        pageSize: 'A4',
-        pageMargins: [40, 40, 40, 60],
-        content: [
-            { columns: headerColumns, columnGap: 20, margin: [0, 0, 0, 15] },
-            { canvas: [{ type: 'line', x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 2, lineColor: '#2563eb' }], margin: [0, 0, 0, 20] },
-            {
-                columns: [
-                    { width: '65%', stack: leftCol, margin: [0, 0, 10, 0] },
-                    { width: '35%', stack: rightCol }
-                ],
-                columnGap: 18
-            }
-        ],
-        // POPRAWKA RODO: Sprawdza, czy generuje się OSTATNIA strona. RODO wstawiane jest tylko na samym końcu.
-        footer: function(currentPage, pageCount) {
-            if (currentPage !== pageCount) return null; // Jeśli to nie ostatnia strona, nie wyświetlaj RODO
-            
-            const rodo = document.getElementById('rodoClause').value;
-            if(!rodo) return null;
-            return { text: rodo, style: 'rodoStyle', margin: [40, 10, 40, 0] };
-        },
-        styles: {
-            nameStyle: { fontSize: 24, bold: true, color: '#0f172a', margin: [0, 0, 0, 5] },
-            jobTitleStyle: { fontSize: 13, bold: true, color: '#2563eb', margin: [0, 0, 0, 12], textTransform: 'uppercase' },
-            summaryStyle: { fontSize: 10.5, color: '#334155', lineHeight: 1.4 },
-            
-            contactText: { fontSize: 9.5, color: '#475569', margin: [0, 0, 0, 4] },
-            contactLink: { fontSize: 9.5, color: '#2563eb', decoration: 'underline', margin: [0, 0, 0, 4] },
-            
-            sectionHeader: { fontSize: 11, bold: true, color: '#2563eb', margin: [0, 5, 0, 12] },
-            
-            itemTitle: { fontSize: 11.5, bold: true, color: '#0f172a' },
-            itemDate: { fontSize: 9.5, color: '#475569', alignment: 'right' },
-            itemSubtitle: { fontSize: 10.5, bold: true, color: '#2563eb', margin: [0, 2, 0, 4] },
-            itemDesc: { fontSize: 10, color: '#334155', lineHeight: 1.3, margin: [0, 0, 0, 15] },
-            
-            tagStyle: { fontSize: 9, lineHeight: 1.5, margin: [0, 0, 0, 14] },
-            langText: { fontSize: 10, color: '#475569', margin: [0, 0, 0, 4] },
-            certTitle: { fontSize: 10.5, bold: true, color: '#0f172a', margin: [0, 0, 0, 2] },
-            
-            rodoStyle: { fontSize: 7, color: '#64748b', alignment: 'justify', lineHeight: 1.3 }
-        },
-        defaultStyle: { font: 'Roboto' }
-    };
-
-    pdfMake.createPdf(docDefinition).download(`${name.replace(/\s+/g, '_')}_CV.pdf`);
+  });
 }
-
-// =========================================================================
-// EKSPORT ATS-FRIENDLY: jednokolumnowy, bez emoji, bez zdjęcia, bez tabel
-// =========================================================================
-
-function downloadATSPDF() {
-    const name    = document.getElementById('fullName').value || 'Imię i Nazwisko';
-    const jobTitle = document.getElementById('jobTitle').value;
-    const summary  = document.getElementById('summary').value;
-    const email    = document.getElementById('email').value;
-    const phone    = document.getElementById('phone').value;
-    const address  = document.getElementById('address').value;
-    const linkedin = document.getElementById('linkedin').value;
-    const github   = document.getElementById('github').value;
-    const website  = document.getElementById('website').value;
-    const atsJobTitle  = document.getElementById('atsJobTitle').value;
-    const atsKeywords  = document.getElementById('atsKeywords').value;
-
-    const content = [];
-
-    // ── NAGŁÓWEK ──────────────────────────────────────────────────────────
-    content.push({ text: name, style: 'atsName' });
-    if (jobTitle) content.push({ text: atsJobTitle || jobTitle, style: 'atsJobTitle' });
-
-    // Kontakty jako czysty tekst — bez emoji, ATS je czyta liniowo
-    const contactParts = [];
-    if (email)    contactParts.push(`Email: ${email}`);
-    if (phone)    contactParts.push(`Tel: ${phone}`);
-    if (address)  contactParts.push(`Adres: ${address}`);
-    if (linkedin) contactParts.push(`LinkedIn: ${formatUrl(linkedin)}`);
-    if (github)   contactParts.push(`GitHub: ${formatUrl(github)}`);
-    if (website)  contactParts.push(`Portfolio: ${formatUrl(website)}`);
-
-    // Dodatkowe strony
-    document.querySelectorAll('#websitesContainer .dynamic-item').forEach(item => {
-        const label = item.querySelector('.web-label').value;
-        const url   = item.querySelector('.web-url').value;
-        if (label && url) contactParts.push(`${label}: ${formatUrl(url)}`);
-    });
-
-    if (contactParts.length > 0) {
-        content.push({ text: contactParts.join('   |   '), style: 'atsContact' });
+async function generatePreview() {
+  const token = ++session.previewToken,
+    data = structuredClone(model),
+    key = JSON.stringify(data);
+  $("pdfPages").setAttribute("aria-busy", "true");
+  $("pdfStatus").textContent = "Generuję dokument…";
+  let pdf;
+  try {
+    if (!window.pdfjsLib)
+      throw new Error(
+        "Brakuje biblioteki podglądu. Sprawdź kompletność folderu vendor.",
+      );
+    const buffer = await pdfBuffer(data, true);
+    if (token !== session.previewToken) return;
+    pdf = await pdfjsLib.getDocument({
+      data: buffer.slice(),
+      isEvalSupported: false,
+      useSystemFonts: false,
+    }).promise;
+    const fragment = document.createDocumentFragment();
+    const zoom = $("previewZoom").value,
+      available = Math.max(180, $("pdfPages").clientWidth - 12);
+    for (let index = 1; index <= pdf.numPages; index++) {
+      if (token !== session.previewToken) return;
+      const page = await pdf.getPage(index),
+        base = page.getViewport({ scale: 1 });
+      const scale =
+        zoom === "fit"
+          ? Math.min(1.35, available / base.width)
+          : (Number(zoom) * 96) / 72;
+      const viewport = page.getViewport({ scale }),
+        dpi = Math.min(window.devicePixelRatio || 1, 1.5);
+      const group = el("div", "pdf-page-group"),
+        paper = el("div", "pdf-page"),
+        canvas = el("canvas");
+      canvas.width = Math.ceil(viewport.width * dpi);
+      canvas.height = Math.ceil(viewport.height * dpi);
+      canvas.style.width = viewport.width + "px";
+      canvas.style.height = viewport.height + "px";
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute(
+        "aria-label",
+        "Strona " + index + " z " + pdf.numPages + " Twojego CV",
+      );
+      paper.append(canvas);
+      group.append(
+        paper,
+        el("p", "pdf-page-label", "Strona " + index + " / " + pdf.numPages),
+      );
+      fragment.append(group);
+      await page.render({
+        canvasContext: canvas.getContext("2d"),
+        viewport,
+        transform: dpi !== 1 ? [dpi, 0, 0, dpi, 0, 0] : null,
+      }).promise;
+      page.cleanup();
     }
-
-    content.push({ canvas: [{ type: 'line', x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 1, lineColor: '#94a3b8' }], margin: [0, 8, 0, 14] });
-
-    // ── PROFIL ZAWODOWY ───────────────────────────────────────────────────
-    if (summary) {
-        content.push({ text: 'PROFIL ZAWODOWY', style: 'atsSectionHeader' });
-        content.push({ text: summary, style: 'atsBody' });
-        content.push({ text: '', margin: [0, 0, 0, 10] });
+    if (token !== session.previewToken) return;
+    const previous = session.pdf;
+    session.pdf = pdf;
+    pdf = null;
+    session.buffer = buffer;
+    session.bufferKey = key;
+    session.pages = session.pdf.numPages;
+    $("pdfPages").replaceChildren(fragment);
+    $("pageCount").textContent =
+      "A4 · " +
+      session.pages +
+      " " +
+      (session.pages === 1 ? "strona" : "stron") +
+      " · " +
+      Math.round(buffer.length / 1024) +
+      " KB";
+    $("pdfStatus").textContent =
+      "Podgląd rzeczywistego PDF · wszystkie zmiany zapisane w podglądzie";
+    if (previous) await previous.destroy();
+  } catch (error) {
+    if (token === session.previewToken) {
+      $("pdfStatus").textContent =
+        "Podgląd nieaktualny — nie udało się wygenerować PDF.";
+      notify(error.message || "Błąd generowania dokumentu.", true);
     }
-
-    // ── SŁOWA KLUCZOWE ATS (z pola ATS) ──────────────────────────────────
-    if (atsKeywords) {
-        content.push({ text: 'SŁOWA KLUCZOWE', style: 'atsSectionHeader' });
-        content.push({ text: atsKeywords, style: 'atsBody' });
-        content.push({ text: '', margin: [0, 0, 0, 10] });
-    }
-
-    // ── DOŚWIADCZENIE ─────────────────────────────────────────────────────
-    const expItems = [];
-    document.querySelectorAll('#experienceContainer .dynamic-item').forEach(item => {
-        const t    = item.querySelector('.exp-title').value;
-        const c    = item.querySelector('.exp-company').value;
-        const d    = item.querySelector('.exp-date').value;
-        const desc = item.querySelector('.exp-desc').value;
-        if (t) {
-            expItems.push({ text: `${t}${c ? ' | ' + c : ''}${d ? ' | ' + d : ''}`, style: 'atsItemTitle' });
-            if (desc) expItems.push({ text: desc, style: 'atsBody' });
-            expItems.push({ text: '', margin: [0, 0, 0, 6] });
-        }
-    });
-    if (expItems.length > 0) {
-        content.push({ text: 'DOŚWIADCZENIE ZAWODOWE', style: 'atsSectionHeader' });
-        content.push(...expItems);
-    }
-
-    // ── EDUKACJA ──────────────────────────────────────────────────────────
-    const eduItems = [];
-    document.querySelectorAll('#educationContainer .dynamic-item').forEach(item => {
-        const s   = item.querySelector('.edu-school').value;
-        const c   = item.querySelector('.edu-city').value;
-        const deg = item.querySelector('.edu-degree').value;
-        const d   = item.querySelector('.edu-date').value;
-        if (s) {
-            const line = [s, c, deg, d].filter(Boolean).join(' | ');
-            eduItems.push({ text: line, style: 'atsItemTitle' });
-            eduItems.push({ text: '', margin: [0, 0, 0, 4] });
-        }
-    });
-    if (eduItems.length > 0) {
-        content.push({ text: 'EDUKACJA', style: 'atsSectionHeader' });
-        content.push(...eduItems);
-    }
-
-    // ── UMIEJĘTNOŚCI ──────────────────────────────────────────────────────
-    const skills = document.getElementById('skills').value;
-    if (skills) {
-        content.push({ text: 'UMIEJĘTNOŚCI', style: 'atsSectionHeader' });
-        // Prosta lista rozdzielona przecinkami — ATS parsuje to najlepiej
-        content.push({ text: skills, style: 'atsBody' });
-        content.push({ text: '', margin: [0, 0, 0, 10] });
-    }
-
-    // ── KOMPETENCJE MIĘKKIE ───────────────────────────────────────────────
-    const softSkills = document.getElementById('softSkills').value;
-    if (softSkills) {
-        content.push({ text: 'KOMPETENCJE MIĘKKIE', style: 'atsSectionHeader' });
-        content.push({ text: softSkills, style: 'atsBody' });
-        content.push({ text: '', margin: [0, 0, 0, 10] });
-    }
-
-    // ── JĘZYKI ────────────────────────────────────────────────────────────
-    const langLines = [];
-    document.querySelectorAll('#languagesContainer .dynamic-item').forEach(item => {
-        const n   = item.querySelector('.lang-name').value;
-        const lvl = item.querySelector('.lang-level').value;
-        if (n) langLines.push(`${n}: ${lvl}`);
-    });
-    if (langLines.length > 0) {
-        content.push({ text: 'JĘZYKI OBCE', style: 'atsSectionHeader' });
-        content.push({ text: langLines.join('   |   '), style: 'atsBody' });
-        content.push({ text: '', margin: [0, 0, 0, 10] });
-    }
-
-    // ── CERTYFIKATY ───────────────────────────────────────────────────────
-    const certItems = [];
-    document.querySelectorAll('#certificatesContainer .dynamic-item').forEach(item => {
-        const n = item.querySelector('.cert-name').value;
-        const i = item.querySelector('.cert-issuer').value;
-        const d = item.querySelector('.cert-date').value;
-        if (n) certItems.push({ text: [n, i, d].filter(Boolean).join(' | '), style: 'atsItemTitle' });
-    });
-    if (certItems.length > 0) {
-        content.push({ text: 'CERTYFIKATY', style: 'atsSectionHeader' });
-        content.push(...certItems);
-        content.push({ text: '', margin: [0, 0, 0, 10] });
-    }
-
-    // ── DEFINICJA DOKUMENTU ───────────────────────────────────────────────
-    const docDefinition = {
-        pageSize: 'A4',
-        pageMargins: [50, 45, 50, 55],
-        content,
-        footer: function(currentPage, pageCount) {
-            if (currentPage !== pageCount) return null;
-            const rodo = document.getElementById('rodoClause').value;
-            if (!rodo) return null;
-            return { text: rodo, style: 'atsRodo', margin: [50, 8, 50, 0] };
-        },
-        styles: {
-            atsName:          { fontSize: 22, bold: true, color: '#0f172a', margin: [0, 0, 0, 4] },
-            atsJobTitle:      { fontSize: 12, bold: true, color: '#2563eb', margin: [0, 0, 0, 6] },
-            atsContact:       { fontSize: 9, color: '#475569', lineHeight: 1.4, margin: [0, 0, 0, 4] },
-            atsSectionHeader: { fontSize: 11, bold: true, color: '#0f172a', margin: [0, 12, 0, 6],
-                                decoration: 'underline', decorationColor: '#2563eb' },
-            atsItemTitle:     { fontSize: 10.5, bold: true, color: '#1e293b', margin: [0, 0, 0, 3] },
-            atsBody:          { fontSize: 10, color: '#334155', lineHeight: 1.45 },
-            atsRodo:          { fontSize: 7, color: '#64748b', alignment: 'justify', lineHeight: 1.3 }
-        },
-        defaultStyle: { font: 'Roboto' }
-    };
-
-    pdfMake.createPdf(docDefinition).download(`${name.replace(/\s+/g, '_')}_CV_ATS.pdf`);
+  } finally {
+    if (pdf) await pdf.destroy();
+    if (token === session.previewToken)
+      $("pdfPages").setAttribute("aria-busy", "false");
+  }
 }
-
-// --- ZAPIS I ODCZYT PROJEKTU DO PLIKU ---
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob),
+    a = el("a");
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+async function downloadPDF() {
+  const data = structuredClone(model),
+    validation = Core.validate(data);
+  if (validation.errors.length) {
+    notify("PDF nie został pobrany. " + validation.errors[0], true);
+    if (!data.personal.fullName.trim()) $("fullName").focus();
+    return;
+  }
+  $("btnDownloadPDF").disabled = true;
+  try {
+    const key = JSON.stringify(data),
+      buffer =
+        session.buffer && session.bufferKey === key
+          ? session.buffer
+          : await pdfBuffer(data);
+    downloadBlob(
+      new Blob([buffer], { type: "application/pdf" }),
+      Core.filename(data.personal.fullName) +
+        (data.settings.language === "en" ? "_EN" : "") +
+        ".pdf",
+    );
+    notify("PDF został przygotowany do pobrania.");
+  } catch (error) {
+    notify(error.message || "Nie udało się pobrać PDF.", true);
+  } finally {
+    $("btnDownloadPDF").disabled = false;
+  }
+}
 function saveCV() {
-    const data = {
-        meta: { date: new Date().toISOString() },
-        personal: {
-            fullName: document.getElementById('fullName').value,
-            jobTitle: document.getElementById('jobTitle').value,
-            email: document.getElementById('email').value,
-            phone: document.getElementById('phone').value,
-            address: document.getElementById('address').value,
-            summary: document.getElementById('summary').value,
-            rodo: document.getElementById('rodoClause').value,
-            linkedin: document.getElementById('linkedin').value,
-            github: document.getElementById('github').value,
-            website: document.getElementById('website').value,
-        },
-        skills: document.getElementById('skills').value,
-        softSkills: document.getElementById('softSkills').value,
-        photo: state.photoBase64,
-        experience: getSectionData('experienceContainer', ['.exp-title', '.exp-company', '.exp-date', '.exp-desc', '.exp-link']),
-        certificates: getSectionData('certificatesContainer', ['.cert-name', '.cert-issuer', '.cert-date', '.cert-link']),
-        education: getSectionData('educationContainer', ['.edu-school', '.edu-city', '.edu-degree', '.edu-date']),
-        languages: getSectionData('languagesContainer', ['.lang-name', '.lang-level']),
-        websites: getSectionData('websitesContainer', ['.web-label', '.web-url'])
-    };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `CV_${data.personal.fullName.replace(/\s+/g, '_') || 'Projekt'}.json`;
-    a.click();
+  persistDraft();
+  const data = {
+    ...structuredClone(currentProject()),
+    meta: { savedAt: new Date().toISOString(), application: "CV Mistrz" },
+  };
+  downloadBlob(
+    new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+    Core.filename(model.personal.fullName) + ".json",
+  );
+  notify(
+    "Projekt zawiera obie wersje językowe, ukryte sekcje, kolejność, daty i kadr zdjęcia.",
+  );
 }
-
-function loadCV(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-        try {
-            const data = JSON.parse(ev.target.result);
-            if (data.personal) {
-                setVal('fullName', data.personal.fullName);
-                setVal('jobTitle', data.personal.jobTitle);
-                setVal('email', data.personal.email);
-                setVal('phone', data.personal.phone);
-                setVal('address', data.personal.address);
-                setVal('summary', data.personal.summary);
-                setVal('rodoClause', data.personal.rodo);
-                setVal('linkedin', data.personal.linkedin);
-                setVal('github', data.personal.github);
-                setVal('website', data.personal.website);
-            }
-            setVal('skills', data.skills);
-            setVal('softSkills', data.softSkills);
-            if (data.photo) {
-                state.photoBase64 = data.photo;
-                document.getElementById('photoPreview').src = data.photo;
-                document.getElementById('btnRemovePhoto').style.display = 'inline-block';
-            }
-            ['experienceContainer', 'certificatesContainer', 'educationContainer', 'languagesContainer', 'websitesContainer'].forEach(id => document.getElementById(id).innerHTML = '');
-            recreateSection(data.experience, addExperience, 'experienceContainer', ['.exp-title', '.exp-company', '.exp-date', '.exp-desc', '.exp-link']);
-            recreateSection(data.certificates, addCertificate, 'certificatesContainer', ['.cert-name', '.cert-issuer', '.cert-date', '.cert-link']);
-            recreateSection(data.education, addEducation, 'educationContainer', ['.edu-school', '.edu-city', '.edu-degree', '.edu-date']);
-            recreateSection(data.languages, addLanguage, 'languagesContainer', ['.lang-name', '.lang-level']);
-            recreateSection(data.websites, addWebsite, 'websitesContainer', ['.web-label', '.web-url']);
-            generateCV();
-        } catch (err) { alert('Błąd wczytywania pliku.'); }
-    };
-    reader.readAsText(file);
+function loadImage(source) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () =>
+      reject(
+        new Error(
+          "Nie udało się odczytać zdjęcia. Wybierz poprawny plik JPG, PNG, WebP lub AVIF.",
+        ),
+      );
+    image.src = source;
+  });
 }
-
-function setVal(id, v) { const el = document.getElementById(id); if (el) el.value = v || ''; }
-
-function recreateSection(items, addFn, containerId, selectors) {
-    if (!items || !Array.isArray(items)) return;
-    items.forEach(data => {
-        addFn();
-        const newItem = document.getElementById(containerId).lastElementChild;
-        selectors.forEach(sel => {
-            const input = newItem.querySelector(sel);
-            if (input) input.value = data[sel.replace('.', '')] || '';
-        });
+function imageCanvas(image, width, height) {
+  const canvas = el("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, width, height);
+  return canvas;
+}
+function normalizedImage(image) {
+  if (image.naturalWidth * image.naturalHeight > 40000000)
+    throw new Error(
+      "Zdjęcie ma zbyt dużą rozdzielczość (maks. 40 megapikseli).",
+    );
+  const scale = Math.min(
+    1,
+    1800 / Math.max(image.naturalWidth, image.naturalHeight),
+  );
+  const canvas = imageCanvas(
+    image,
+    Math.max(1, Math.round(image.naturalWidth * scale)),
+    Math.max(1, Math.round(image.naturalHeight * scale)),
+  );
+  canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.9);
+}
+function paintCrop(canvas, image, crop) {
+  const width = canvas.width,
+    height = canvas.height,
+    scale =
+      Math.max(width / image.naturalWidth, height / image.naturalHeight) *
+      crop.zoom;
+  const w = image.naturalWidth * scale,
+    h = image.naturalHeight * scale;
+  const x = (width - w) / 2 + (crop.x * (w - width)) / 2,
+    y = (height - h) / 2 + (crop.y * (h - height)) / 2;
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, width, height);
+  context.drawImage(image, x, y, w, h);
+  return { overflowX: (w - width) / 2, overflowY: (h - height) / 2 };
+}
+async function prepareImportedPhoto(photo) {
+  if (!photo) return null;
+  const original = await loadImage(photo.source),
+    source = normalizedImage(original),
+    image = await loadImage(source);
+  const canvas = imageCanvas(image, 600, 800);
+  paintCrop(canvas, image, photo.crop);
+  return {
+    source,
+    data: canvas.toDataURL("image/jpeg", 0.88),
+    crop: photo.crop,
+  };
+}
+async function loadCV(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 16000000)
+      throw new Error("Projekt jest zbyt duży (maks. 16 MB).");
+    const candidate = await prepareProjectImages(
+      Workspace.normalize(JSON.parse(await file.text())),
+    );
+    if (
+      hasContent() &&
+      !(await confirmAction(
+        "Wczytanie projektu zastąpi bieżące CV. Jeśli chcesz zachować obecną wersję, anuluj i użyj „Zapisz projekt .json”.",
+      ))
+    )
+      return;
+    startDraftProject(candidate, "Wczytano projekt");
+    notify("Wczytano projekt. Sprawdź dane i podgląd dokumentu.");
+  } catch (error) {
+    notify(
+      "Nie wczytano projektu: " +
+        (error instanceof SyntaxError
+          ? "plik nie zawiera poprawnych danych JSON."
+          : error.message),
+      true,
+    );
+  } finally {
+    event.target.value = "";
+  }
+}
+function hasContent() {
+  const documents = work.ready
+    ? Object.values(currentProject().documents)
+    : [model];
+  return documents.some(
+    (document) =>
+      Object.values(document.personal).some((value) => value.trim()) ||
+      document.photo ||
+      document.skills ||
+      document.softSkills ||
+      Core.COLLECTIONS.some((kind) => document[kind].some(Core.meaningful)),
+  );
+}
+async function openCrop(source, crop = { zoom: 1, x: 0, y: 0 }) {
+  try {
+    const image = await loadImage(source);
+    session.crop = { source, image, values: { ...crop }, pointer: null };
+    ["Zoom", "X", "Y"].forEach(
+      (key) => ($("crop" + key).value = crop[key.toLowerCase()]),
+    );
+    drawCrop();
+    $("cropDialog").showModal();
+  } catch (error) {
+    notify(error.message, true);
+  }
+}
+function drawCrop() {
+  if (!session.crop) return;
+  session.crop.overflow = paintCrop(
+    $("cropCanvas"),
+    session.crop.image,
+    session.crop.values,
+  );
+}
+async function handlePhoto(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    if (
+      !["image/jpeg", "image/png", "image/webp", "image/avif"].includes(
+        file.type,
+      )
+    )
+      throw new Error("Wybierz zdjęcie JPG, PNG, WebP lub AVIF.");
+    if (file.size > 12000000)
+      throw new Error("Zdjęcie jest zbyt duże (maks. 12 MB).");
+    const source = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Nie udało się odczytać pliku."));
+      reader.readAsDataURL(file);
     });
+    await openCrop(normalizedImage(await loadImage(source)));
+  } catch (error) {
+    notify(error.message, true);
+  } finally {
+    event.target.value = "";
+  }
 }
-
-function getSectionData(containerId, selectors) {
-    const items = [];
-    document.getElementById(containerId).querySelectorAll('.dynamic-item').forEach(div => {
-        const item = {};
-        selectors.forEach(sel => item[sel.replace('.', '')] = div.querySelector(sel).value);
-        items.push(item);
+function bindCrop() {
+  const canvas = $("cropCanvas");
+  ["Zoom", "X", "Y"].forEach((key) =>
+    $("crop" + key).addEventListener("input", (event) => {
+      if (session.crop) {
+        session.crop.values[key.toLowerCase()] = Number(event.target.value);
+        drawCrop();
+      }
+    }),
+  );
+  $("btnCenterCrop").onclick = () => {
+    session.crop.values.x = 0;
+    session.crop.values.y = 0;
+    $("cropX").value = 0;
+    $("cropY").value = 0;
+    drawCrop();
+  };
+  $("btnApplyCrop").onclick = () => {
+    if (!session.crop) return;
+    model.photo = {
+      source: session.crop.source,
+      data: canvas.toDataURL("image/jpeg", 0.88),
+      crop: { ...session.crop.values },
+    };
+    $("cropDialog").close();
+    renderPhoto();
+    changed({ label: "Zastosowano zdjęcie i kadr" });
+  };
+  $("btnCancelCrop").onclick = () => $("cropDialog").close();
+  $("cropDialog").addEventListener("close", () => {
+    session.crop = null;
+  });
+  canvas.addEventListener("pointerdown", (event) => {
+    if (!session.crop) return;
+    event.preventDefault();
+    canvas.setPointerCapture(event.pointerId);
+    session.crop.pointer = { x: event.clientX, y: event.clientY };
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    const crop = session.crop;
+    if (!crop?.pointer) return;
+    const rect = canvas.getBoundingClientRect(),
+      dx = ((event.clientX - crop.pointer.x) * canvas.width) / rect.width,
+      dy = ((event.clientY - crop.pointer.y) * canvas.height) / rect.height;
+    crop.pointer = { x: event.clientX, y: event.clientY };
+    if (crop.overflow.overflowX > 0)
+      crop.values.x = Math.max(
+        -1,
+        Math.min(1, crop.values.x + dx / crop.overflow.overflowX),
+      );
+    if (crop.overflow.overflowY > 0)
+      crop.values.y = Math.max(
+        -1,
+        Math.min(1, crop.values.y + dy / crop.overflow.overflowY),
+      );
+    $("cropX").value = crop.values.x;
+    $("cropY").value = crop.values.y;
+    drawCrop();
+  });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach((name) =>
+    canvas.addEventListener(name, () => {
+      if (session.crop) session.crop.pointer = null;
+    }),
+  );
+  canvas.addEventListener("keydown", (event) => {
+    if (
+      !session.crop ||
+      !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+    )
+      return;
+    event.preventDefault();
+    const key =
+      event.key.includes("Left") || event.key.includes("Right") ? "x" : "y";
+    session.crop.values[key] = Math.max(
+      -1,
+      Math.min(
+        1,
+        session.crop.values[key] +
+          (["ArrowLeft", "ArrowUp"].includes(event.key) ? -0.05 : 0.05),
+      ),
+    );
+    $("crop" + key.toUpperCase()).value = session.crop.values[key];
+    drawCrop();
+  });
+}
+document.addEventListener("DOMContentLoaded", async () => {
+  document.querySelectorAll("[data-mobile-view]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const view = button.dataset.mobileView;
+      document.querySelector(".app-container").dataset.view = view;
+      document
+        .querySelectorAll("[data-mobile-view]")
+        .forEach((control) =>
+          control.setAttribute(
+            "aria-pressed",
+            String(control.dataset.mobileView === view),
+          ),
+        );
+      if (view === "preview") {
+        schedulePreview.cancel();
+        generatePreview();
+      }
     });
-    return items;
-}
+  });
+  $("cvForm").addEventListener("submit", (event) => event.preventDefault());
+  $("cvForm").addEventListener("input", handleInput);
+  $("cvForm").addEventListener("click", handleEditorClick);
+  $("cvForm").addEventListener("keydown", continueList);
+  $("cvForm").addEventListener("mousedown", (event) => {
+    if (event.target.closest(".description-toolbar button"))
+      event.preventDefault();
+  });
+  $("cvForm").addEventListener("change", (event) => {
+    if (event.target.dataset.action !== "symbol" || !event.target.value) return;
+    const textarea = event.target
+      .closest(".description-editor")
+      .querySelector("textarea");
+    work.history.group = null;
+    work.pendingTextAction = "Wstawiono znak do opisu";
+    textarea.setRangeText(
+      event.target.value + " ",
+      textarea.selectionStart,
+      textarea.selectionEnd,
+      "end",
+    );
+    event.target.value = "";
+    textarea.focus();
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  $("cvForm").addEventListener("pointerdown", startDrag);
+  document.addEventListener("pointermove", dragMove);
+  document.addEventListener("pointerup", finishDrag);
+  document.addEventListener("pointercancel", finishDrag);
+  $("btnUploadPhoto").onclick = () => $("photoUpload").click();
+  $("photoUpload").onchange = handlePhoto;
+  $("btnCropPhoto").onclick = () => {
+    if (model.photo) openCrop(model.photo.source, model.photo.crop);
+  };
+  $("btnRemovePhoto").onclick = () => {
+    const photo = model.photo,
+      project = model;
+    model.photo = null;
+    renderPhoto();
+    changed({ label: "Usunięto zdjęcie" });
+    notify("Usunięto zdjęcie.", false, () => {
+      if (model !== project) return;
+      model.photo = photo;
+      renderPhoto();
+      changed({ label: "Przywrócono zdjęcie" });
+    });
+  };
+  $("btnDownloadPDF").onclick = downloadPDF;
+  $("btnSaveCV").onclick = saveCV;
+  $("btnLoadCV").onclick = () => $("loadFile").click();
+  $("loadFile").onchange = loadCV;
+  $("btnRefresh").onclick = () => {
+    schedulePreview.cancel();
+    generatePreview();
+  };
+  $("previewZoom").onchange = () => generatePreview();
+  $("btnNewCV").onclick = async () => {
+    if (
+      hasContent() &&
+      !(await confirmAction(
+        "Rozpocząć nowe CV? Bieżąca treść i jej zapis roboczy zostaną zastąpione. Zapisz projekt .json, jeśli chcesz do niego wrócić.",
+      ))
+    )
+      return;
+    $("notification").hidden = true;
+    startDraftProject(Workspace.create(Core.empty(), "Nowe CV"), "Nowe CV");
+  };
+  $("btnClearDraft").onclick = () => {
+    scheduleSave.cancel();
+    if (session.autosave) {
+      try {
+        localStorage.removeItem(DRAFT_KEY);
+        localStorage.removeItem(LEGACY_DRAFT_KEY);
+        localStorage.setItem(AUTOSAVE_KEY, "false");
+      } catch (_) {
+        notify("Przeglądarka nie pozwala usunąć zapisu roboczego.", true);
+        return;
+      }
+      session.autosave = false;
+      $("saveStatus").textContent = "Zapis roboczy wyłączony";
+      $("btnClearDraft").textContent = "Włącz zapis roboczy";
+      notify(
+        "Usunięto zapis roboczy z przeglądarki. Bieżące CV pozostaje w edytorze; kolejne zmiany nie będą zapisywane automatycznie.",
+      );
+    } else {
+      session.autosave = true;
+      try {
+        localStorage.setItem(AUTOSAVE_KEY, "true");
+      } catch (_) {}
+      $("btnClearDraft").textContent = "Usuń zapis roboczy";
+      persistDraft();
+    }
+  };
+  bindCrop();
+  await initializeWorkspace();
+  renderEditor();
+  generatePreview();
+  window.addEventListener(
+    "resize",
+    debounce(() => {
+      if ($("previewZoom").value === "fit") generatePreview();
+    }, 500),
+  );
+  window.addEventListener("pagehide", () => {
+    if (session.revision) persistDraft();
+  });
+});

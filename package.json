@@ -1,0 +1,12 @@
+{
+  "name": "cv-mistrz",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/core.test.cjs tests/workspace.test.cjs",
+    "test:browser": "node tests/browser.test.cjs && node tests/workspace-browser.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}
